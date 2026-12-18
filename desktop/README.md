@@ -7,14 +7,7 @@ This folder turns **Leaf** into a fully local, zero-quota desktop PDF reader pow
 - **Precision:** Automatically selects `torch.float16` with `sdpa` attention on Turing (`sm_75`), avoiding BF16 emulation slowdowns.
 - **No cloud quotas:** Everything runs on `127.0.0.1`. Your PDFs and audio never leave your PC.
 
-## 1. Accept Gated Weights on Hugging Face
-1. Visit [canopylabs/orpheus-3b-0.1-ft](https://huggingface.co/canopylabs/orpheus-3b-0.1-ft) and accept the model license terms.
-2. Log in locally:
-   ```bash
-   huggingface-cli login
-   ```
-
-## 2. Install Python Environment
+## 1. Install Python Environment
 ```bash
 python3 -m venv desktop/.venv
 source desktop/.venv/bin/activate   # Windows: desktop\.venv\Scripts\activate
@@ -22,6 +15,14 @@ pip install --upgrade pip
 pip install -r desktop/requirements.txt
 ```
 *(If PyTorch installs a CPU build on Windows, reinstall CUDA wheels from [pytorch.org](https://pytorch.org/get-started/locally/).)*
+
+## 2. Accept Gated Weights & Log In to Hugging Face
+1. Visit [canopylabs/orpheus-3b-0.1-ft](https://huggingface.co/canopylabs/orpheus-3b-0.1-ft) and accept the model license terms.
+2. With `desktop/.venv` still activated, log in:
+   ```bash
+   hf auth login
+   ```
+   *(On Windows PowerShell if `hf` isn't recognized, run `desktop\.venv\Scripts\hf.exe auth login` or `desktop\.venv\Scripts\python.exe -c "from huggingface_hub import login; login()"`.)*
 
 ## 3. Install Node Dependencies & Optional Electron Shell
 ```bash
