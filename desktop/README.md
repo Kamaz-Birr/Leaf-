@@ -9,8 +9,14 @@ This folder turns **Leaf** into a fully local, zero-quota desktop PDF reader pow
 
 ## 1. Install Python Environment
 ```bash
+# Linux / macOS
 python3 -m venv desktop/.venv
-source desktop/.venv/bin/activate   # Windows: desktop\.venv\Scripts\activate
+source desktop/.venv/bin/activate
+
+# Windows (PowerShell) — use py or python, not python3
+py -m venv desktop\.venv
+desktop\.venv\Scripts\activate
+
 pip install --upgrade pip
 pip install -r desktop/requirements.txt
 ```
