@@ -14,6 +14,15 @@ import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+
+# Newer PyTorch builds (e.g. on Python 3.14) removed torch.jit.script;
+# SNAC uses it only as a decorator on its snake activation, which runs fine eagerly.
+if hasattr(torch, "jit") and not hasattr(torch.jit, "script"):
+    def _noop_jit_script(obj=None, *args, **kwargs):
+        return obj if obj is not None else (lambda fn: fn)
+
+    torch.jit.script = _noop_jit_script  # type: ignore[attr-defined]
+
 from snac import SNAC
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
