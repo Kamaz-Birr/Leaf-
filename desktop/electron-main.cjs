@@ -4,6 +4,7 @@
 //   npx electron desktop/electron-main.cjs
 const { app, BrowserWindow, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
@@ -37,16 +38,39 @@ function waitForServer(url, timeoutMs = 20000) {
 
 function startLocalWebServer() {
   const isWindows = process.platform === 'win32';
-  const cmd = isWindows ? 'npx.cmd' : 'npx';
-  serverProcess = spawn(cmd, ['tsx', 'server.ts'], {
-    cwd: PROJECT_ROOT,
-    env: {
-      ...process.env,
-      PORT: '3000',
-      ORPHEUS_URL: process.env.ORPHEUS_URL || 'http://127.0.0.1:8005',
-    },
-    stdio: 'inherit',
+  const env = {
+    ...process.env,
+    PORT: '3000',
+    ORPHEUS_URL: process.env.ORPHEUS_URL || 'http://127.0.0.1:8005',
+  };
+  const tsxCli = path.join(PROJECT_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+  if (fs.existsSync(tsxCli)) {
+    serverProcess = spawn('node', [tsxCli, 'server.ts'], {
+      cwd: PROJECT_ROOT,
+      env,
+      stdio: 'inherit',
+    });
+  } else {
+    const cmd = isWindows ? 'npx.cmd' : 'npx';
+    serverProcess = spawn(cmd, ['tsx', 'server.ts'], {
+      cwd: PROJECT_ROOT,
+      env,
+      stdio: 'inherit',
+      shell: isWindows,
+    });
+  }
+
+  serverProcess.on('error', (err) => {
+    console.error('Failed to start Leaf local server:', err);
   });
+}
+
+function stopLocalWebServer() {
+  if (serverProcess) {
+    serverProcess.kill();
+    serverProcess = null;
+  }
 }
 
 async function createWindow() {
@@ -76,10 +100,17 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  if (!process.env.LEAF_EXTERNAL_SERVER) {
-    startLocalWebServer();
+  try {
+    if (!process.env.LEAF_EXTERNAL_SERVER) {
+      startLocalWebServer();
+    }
+    await createWindow();
+  } catch (err) {
+    console.error('Leaf desktop startup failed:', err);
+    stopLocalWebServer();
+    app.quit();
+    return;
   }
-  await createWindow();
 
   app.on('activate', async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -89,18 +120,12 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (serverProcess) {
-    serverProcess.kill('SIGTERM');
-    serverProcess = null;
-  }
+  stopLocalWebServer();
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
 app.on('before-quit', () => {
-  if (serverProcess) {
-    serverProcess.kill('SIGTERM');
-    serverProcess = null;
-  }
+  stopLocalWebServer();
 });
