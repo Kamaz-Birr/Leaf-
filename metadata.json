@@ -1,0 +1,6 @@
+{
+  "name": "Leaf",
+  "description": "A distraction-free PDF reader with synchronized read-aloud narration, live sentence highlighting, and full-text search.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
