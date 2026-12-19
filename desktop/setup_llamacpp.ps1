@@ -28,25 +28,33 @@ if (Test-Path $LlamaExe) {
 } else {
     Write-Host "[1/2] Fetching latest llama.cpp Windows CUDA release..." -ForegroundColor Yellow
     $Headers = @{ "User-Agent" = "Leaf-Desktop-Installer" }
-    $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" -Headers $Headers
+    $Releases = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30" -Headers $Headers
 
-    # Prefer CUDA 12.4 for broad compatibility with Turing (TITAN RTX), else any CUDA 12 x64 build
-    $BinAsset = $Release.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-12\.4-x64\.zip$" } | Select-Object -First 1
+    $Release = $null
+    $BinAsset = $null
     $CudaVersion = "12.4"
-    if (-not $BinAsset) {
-        $BinAsset = $Release.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-(12\.\d+)-x64\.zip$" } | Select-Object -First 1
-        if ($BinAsset -and $BinAsset.name -match "cuda-(12\.\d+)-x64") {
-            $CudaVersion = $Matches[1]
+
+    foreach ($Rel in $Releases) {
+        if (-not $Rel.assets) { continue }
+        # Prefer CUDA 12.4 for broad compatibility with Turing (TITAN RTX), else any CUDA 12 x64 build, else any CUDA x64 build
+        $Candidate = $Rel.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-12\.4-x64\.zip$" } | Select-Object -First 1
+        if (-not $Candidate) {
+            $Candidate = $Rel.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-(12\.\d+)-x64\.zip$" } | Select-Object -First 1
+        }
+        if (-not $Candidate) {
+            $Candidate = $Rel.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-.*-x64\.zip$" } | Select-Object -First 1
+        }
+        if ($Candidate) {
+            $Release = $Rel
+            $BinAsset = $Candidate
+            if ($BinAsset.name -match "cuda-([^\\-]+)-x64") {
+                $CudaVersion = $Matches[1]
+            }
+            break
         }
     }
     if (-not $BinAsset) {
-        $BinAsset = $Release.assets | Where-Object { $_.name -match "^llama-.*-bin-win-cuda-.*-x64\.zip$" } | Select-Object -First 1
-        if ($BinAsset -and $BinAsset.name -match "cuda-([^\\-]+)-x64") {
-            $CudaVersion = $Matches[1]
-        }
-    }
-    if (-not $BinAsset) {
-        throw "Could not find a Windows CUDA zip in the latest llama.cpp release ($($Release.tag_name))."
+        throw "Could not find a Windows CUDA zip in the last 30 llama.cpp releases."
     }
 
     $CudartAsset = $Release.assets | Where-Object { $_.name -eq "cudart-llama-bin-win-cuda-$CudaVersion-x64.zip" } | Select-Object -First 1
