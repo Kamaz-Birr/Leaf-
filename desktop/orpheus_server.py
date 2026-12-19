@@ -98,6 +98,90 @@ def _parse_audio_codes_from_ids(token_ids: list[int]) -> list[int]:
     return [tok - AUDIO_TOKEN_OFFSET for tok in token_ids if tok >= AUDIO_TOKEN_OFFSET]
 
 
+def _split_long_piece(piece: str, max_words: int, max_chars: int) -> list[str]:
+    if len(piece.split()) <= max_words and len(piece) <= max_chars:
+        return [piece]
+    # Try clause boundaries first, then fall back to words
+    clauses = [c.strip() for c in re.split(r"(?<=[,;:\u2014])\s+", piece) if c.strip()]
+    out: list[str] = []
+    cur = ""
+    for clause in clauses:
+        candidate = f"{cur} {clause}".strip() if cur else clause
+        if cur and (len(candidate.split()) > max_words or len(candidate) > max_chars):
+            out.append(cur)
+            cur = clause
+        else:
+            cur = candidate
+        if len(cur.split()) > max_words or len(cur) > max_chars:
+            words = cur.split()
+            buf: list[str] = []
+            for w in words:
+                trial = " ".join(buf + [w])
+                if buf and (len(buf) >= max_words or len(trial) > max_chars):
+                    out.append(" ".join(buf))
+                    buf = [w]
+                else:
+                    buf.append(w)
+            cur = " ".join(buf)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _split_text_for_orpheus(text: str, max_words: int = 35, max_chars: int = 220) -> list[str]:
+    """Break long paragraphs into short sentence chunks so Orpheus never hits token limits."""
+    normalized = " ".join(text.split()).strip()
+    if not normalized:
+        return []
+    if len(normalized.split()) <= max_words and len(normalized) <= max_chars:
+        return [normalized]
+
+    raw_sentences = [
+        s.strip()
+        for s in re.split(
+            r"(?:(?<=[.!?])|(?<=[.!?][\"'\u201d\u2019)\]]))\s+", normalized
+        )
+        if s.strip()
+    ]
+    pieces: list[str] = []
+    for sentence in raw_sentences:
+        pieces.extend(_split_long_piece(sentence, max_words, max_chars))
+
+    # Group very short adjacent pieces so brief phrases stay naturally paced
+    chunks: list[str] = []
+    cur = ""
+    for piece in pieces:
+        candidate = f"{cur} {piece}".strip() if cur else piece
+        if cur and (len(candidate.split()) > max_words or len(candidate) > max_chars):
+            chunks.append(cur)
+            cur = piece
+        else:
+            cur = candidate
+    if cur:
+        chunks.append(cur)
+    return chunks or [normalized]
+
+
+def _pcm16_chunks_to_wav(chunks: list[np.ndarray], pause_ms: int = 160) -> bytes:
+    if not chunks:
+        raise RuntimeError("Orpheus generated no audio chunks.")
+    pause = np.zeros(int(SAMPLE_RATE * (pause_ms / 1000.0)), dtype=np.int16)
+    stitched: list[np.ndarray] = []
+    for idx, chunk in enumerate(chunks):
+        if idx > 0 and pause.size > 0:
+            stitched.append(pause)
+        stitched.append(chunk)
+    pcm16 = np.concatenate(stitched) if len(stitched) > 1 else stitched[0]
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
 class OrpheusEngine:
     def __init__(self) -> None:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -187,7 +271,7 @@ class OrpheusEngine:
             self.ready = True
             print(f"[Orpheus] Engine ready (transformers fallback on {self.gpu_name}).")
 
-    def _decode_code_list_to_wav(self, code_list: list[int]) -> bytes:
+    def _decode_code_list_to_pcm16(self, code_list: list[int]) -> np.ndarray:
         assert self.snac is not None
         trimmed_len = (len(code_list) // 7) * 7
         if trimmed_len < 7:
@@ -219,26 +303,19 @@ class OrpheusEngine:
 
         waveform = audio_hat.detach().squeeze().float().cpu().numpy()
         waveform = np.clip(waveform, -1.0, 1.0)
-        pcm16 = (waveform * 32767.0).astype(np.int16)
+        return (waveform * 32767.0).astype(np.int16)
 
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(SAMPLE_RATE)
-            wf.writeframes(pcm16.tobytes())
-        return buf.getvalue()
-
-    def _synthesize_llamacpp(
+    def _synthesize_llamacpp_chunk(
         self,
         text: str,
         voice: str,
         temperature: float,
         top_p: float,
         repetition_penalty: float,
-    ) -> tuple[bytes, int, float]:
+    ) -> tuple[np.ndarray, int]:
         word_count = max(1, len(text.split()))
-        max_new_tokens = min(1400, max(210, word_count * 42))
+        # Generous per-chunk headroom (~52 tok/word vs ~27 tok/word typical speech)
+        max_new_tokens = min(2048, max(280, word_count * 52))
         prompt = f"<|audio|>{voice}: {text}<|eot_id|>"
 
         payload = json.dumps(
@@ -262,7 +339,6 @@ class OrpheusEngine:
             method="POST",
         )
 
-        t0 = time.perf_counter()
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -271,7 +347,9 @@ class OrpheusEngine:
                 f"llama.cpp server is not reachable at {LLAMA_SERVER_URL}: {exc}"
             ) from exc
 
-        elapsed = time.perf_counter() - t0
+        if data.get("stopped_limit"):
+            print(f"[Orpheus/llama.cpp] Warning: chunk hit n_predict={max_new_tokens}")
+
         content = str(data.get("content", ""))
         code_list = _parse_custom_tokens_from_text(content)
 
@@ -280,17 +358,39 @@ class OrpheusEngine:
             raw_ids = [int(t) for t in data["tokens"]]
             code_list = _parse_audio_codes_from_ids(raw_ids)
 
-        wav_bytes = self._decode_code_list_to_wav(code_list)
-        return wav_bytes, len(code_list), elapsed
+        pcm16 = self._decode_code_list_to_pcm16(code_list)
+        return pcm16, len(code_list)
 
-    def _synthesize_transformers(
+    def _synthesize_llamacpp(
         self,
         text: str,
         voice: str,
         temperature: float,
         top_p: float,
         repetition_penalty: float,
-    ) -> tuple[bytes, int, float]:
+    ) -> tuple[bytes, int, int, float]:
+        chunks = _split_text_for_orpheus(text)
+        t0 = time.perf_counter()
+        pcm_parts: list[np.ndarray] = []
+        total_tokens = 0
+        for chunk in chunks:
+            pcm16, n_tok = self._synthesize_llamacpp_chunk(
+                chunk, voice, temperature, top_p, repetition_penalty
+            )
+            pcm_parts.append(pcm16)
+            total_tokens += n_tok
+        elapsed = time.perf_counter() - t0
+        wav_bytes = _pcm16_chunks_to_wav(pcm_parts, pause_ms=160)
+        return wav_bytes, len(chunks), total_tokens, elapsed
+
+    def _synthesize_transformers_chunk(
+        self,
+        text: str,
+        voice: str,
+        temperature: float,
+        top_p: float,
+        repetition_penalty: float,
+    ) -> tuple[np.ndarray, int]:
         assert self.tokenizer is not None and self.model is not None
         prompt = f"{voice}: {text}"
         text_ids = self.tokenizer(prompt, return_tensors="pt").input_ids.tolist()[0]
@@ -299,9 +399,8 @@ class OrpheusEngine:
         attention_mask = torch.ones_like(input_ids)
 
         word_count = max(1, len(text.split()))
-        max_new_tokens = min(1400, max(210, word_count * 42))
+        max_new_tokens = min(2048, max(280, word_count * 52))
 
-        t0 = time.perf_counter()
         with torch.inference_mode():
             generated = self.model.generate(
                 input_ids=input_ids,
@@ -317,10 +416,31 @@ class OrpheusEngine:
             )
 
         output_ids = generated[0][input_ids.shape[1] :].tolist()
-        elapsed = time.perf_counter() - t0
         code_list = _parse_audio_codes_from_ids(output_ids)
-        wav_bytes = self._decode_code_list_to_wav(code_list)
-        return wav_bytes, len(code_list), elapsed
+        pcm16 = self._decode_code_list_to_pcm16(code_list)
+        return pcm16, len(code_list)
+
+    def _synthesize_transformers(
+        self,
+        text: str,
+        voice: str,
+        temperature: float,
+        top_p: float,
+        repetition_penalty: float,
+    ) -> tuple[bytes, int, int, float]:
+        chunks = _split_text_for_orpheus(text)
+        t0 = time.perf_counter()
+        pcm_parts: list[np.ndarray] = []
+        total_tokens = 0
+        for chunk in chunks:
+            pcm16, n_tok = self._synthesize_transformers_chunk(
+                chunk, voice, temperature, top_p, repetition_penalty
+            )
+            pcm_parts.append(pcm16)
+            total_tokens += n_tok
+        elapsed = time.perf_counter() - t0
+        wav_bytes = _pcm16_chunks_to_wav(pcm_parts, pause_ms=160)
+        return wav_bytes, len(chunks), total_tokens, elapsed
 
     def synthesize(
         self,
@@ -343,18 +463,18 @@ class OrpheusEngine:
                 return self.cache[cache_key]
 
             if self.backend == "llama.cpp":
-                wav_bytes, n_tok, elapsed = self._synthesize_llamacpp(
+                wav_bytes, n_chunks, n_tok, elapsed = self._synthesize_llamacpp(
                     text, voice, temperature, top_p, repetition_penalty
                 )
             else:
-                wav_bytes, n_tok, elapsed = self._synthesize_transformers(
+                wav_bytes, n_chunks, n_tok, elapsed = self._synthesize_transformers(
                     text, voice, temperature, top_p, repetition_penalty
                 )
 
             audio_sec = max(0.01, (len(wav_bytes) - 44) / (SAMPLE_RATE * 2))
             tok_per_sec = n_tok / max(0.01, elapsed)
             print(
-                f"[Orpheus/{self.backend}] {n_tok} tok in {elapsed:.1f}s "
+                f"[Orpheus/{self.backend}] {n_chunks} chunk(s), {n_tok} tok in {elapsed:.1f}s "
                 f"({tok_per_sec:.0f} tok/s) -> {audio_sec:.1f}s audio "
                 f"({audio_sec / max(0.01, elapsed):.2f}x RT)"
             )
