@@ -1,6 +1,7 @@
 import { Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { LoadedPdfDocument, SearchMatch } from '../types/pdf';
+import { isFixedLayoutFormat } from '../utils/ebookHtml';
 import { searchExtractedPages } from '../utils/textSegmentation';
 
 interface ReaderSidebarProps {
@@ -24,6 +25,9 @@ export function ReaderSidebar({
 }: ReaderSidebarProps) {
   const [activeTab, setActiveTab] = useState<'pages' | 'search'>('pages');
   const [query, setQuery] = useState('');
+
+  const unitLabel = isFixedLayoutFormat(document.format) ? 'Page' : 'Chapter';
+  const unitsLabel = isFixedLayoutFormat(document.format) ? 'Pages' : 'Chapters';
 
   const matches = useMemo(
     () => searchExtractedPages(document.pages, query),
@@ -63,7 +67,7 @@ export function ReaderSidebar({
                   : 'text-[#6B7280] hover:text-[#111827]'
               }`}
             >
-              Pages
+              {unitsLabel}
             </button>
             <button
               type="button"
@@ -96,7 +100,9 @@ export function ReaderSidebar({
             {document.pages.map((page) => {
               const isCurrent = page.pageNumber === currentPageNumber;
               const previewText =
-                page.sentences[0]?.text || 'No text on this page';
+                page.chapterTitle ||
+                page.sentences[0]?.text ||
+                `No text on this ${unitLabel.toLowerCase()}`;
 
               return (
                 <button
@@ -114,7 +120,9 @@ export function ReaderSidebar({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold tabular-nums mb-1">
-                    <span>Page {page.pageNumber}</span>
+                    <span>
+                      {unitLabel} {page.pageNumber}
+                    </span>
                     <span className="font-normal text-[#6B7280]">
                       {page.sentences.length} sentences
                     </span>
@@ -166,7 +174,8 @@ export function ReaderSidebar({
             <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
               {!query.trim() ? (
                 <p className="text-xs text-[#6B7280] px-1 py-4">
-                  Type a word or phrase to search across all {document.numPages} pages.
+                  Type a word or phrase to search across all {document.numPages}{' '}
+                  {unitsLabel.toLowerCase()}.
                 </p>
               ) : (
                 matches.map((match) => {
@@ -190,7 +199,7 @@ export function ReaderSidebar({
                       className="w-full text-left p-2.5 rounded-lg border border-transparent hover:bg-[#F9FAFB] hover:border-[#E5E7EB] transition-colors space-y-1 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
                     >
                       <div className="text-[11px] font-mono font-medium text-[#2563EB] tabular-nums">
-                        Page {match.pageNumber}
+                        {unitLabel} {match.pageNumber}
                       </div>
                       <p className="text-xs text-[#374151] leading-relaxed">
                         {before}

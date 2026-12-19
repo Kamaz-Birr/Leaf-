@@ -1,3 +1,5 @@
+export type DocumentFormat = 'pdf' | 'epub' | 'mobi' | 'azw' | 'azw3' | 'djvu';
+
 export interface NormalizedBox {
   nx: number;
   ny: number;
@@ -23,12 +25,20 @@ export interface SentenceSegment {
   boxes: NormalizedBox[];
 }
 
+export interface ParagraphBlock {
+  isHeading: boolean;
+  startIndexInPage: number;
+  endIndexInPage: number;
+}
+
 export interface ExtractedPage {
   pageNumber: number;
   width: number;
   height: number;
   fullText: string;
   sentences: SentenceSegment[];
+  chapterTitle?: string;
+  paragraphs?: ParagraphBlock[];
 }
 
 export interface LoadedPdfDocument {
@@ -40,6 +50,7 @@ export interface LoadedPdfDocument {
   pages: ExtractedPage[];
   totalSentences: number;
   totalWords: number;
+  format?: DocumentFormat;
 }
 
 export interface SearchMatch {

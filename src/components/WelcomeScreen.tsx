@@ -1,6 +1,7 @@
 import { AlertCircle, BookOpen, FileUp, Volume2, X } from 'lucide-react';
 import { useState, type DragEvent } from 'react';
 import { SAMPLE_DOCUMENTS, type SampleDocumentSpec } from '../utils/samplePdf';
+import { SUPPORTED_FILE_ACCEPT } from '../utils/ebookHtml';
 
 interface WelcomeScreenProps {
   isLoading: boolean;
@@ -70,12 +71,12 @@ export function WelcomeScreen({
             Read every page, hear every sentence.
           </h1>
           <p className="text-base text-[#4B5563] leading-relaxed">
-            Open any PDF to inspect the original layout alongside synchronized read-aloud narration, live sentence highlighting, and instant search.
+            Open any PDF, EPUB, MOBI, AZW, AZW3, or DjVu book for synchronized read-aloud narration, live sentence highlighting, and instant search.
           </p>
         </section>
 
         {/* Dropzone Primary Focal Anchor */}
-        <section aria-label="Upload PDF">
+        <section aria-label="Upload Document">
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -92,18 +93,18 @@ export function WelcomeScreen({
                   <FileUp className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h2 className="text-lg font-semibold text-[#111827]">
-                  {isLoading ? 'Extracting pages and indexing sentences...' : 'Drop a PDF file here'}
+                  {isLoading ? 'Extracting text and indexing sentences...' : 'Drop a book or document here'}
                 </h2>
                 <p className="text-sm text-[#6B7280]">
-                  Processed locally in your browser. Files never leave your device.
+                  Supports PDF, EPUB, MOBI, AZW, AZW3, and DjVu (.djvu, .djv). Processed locally on your device.
                 </p>
               </div>
 
               <label className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#2563EB]">
-                <span>{isLoading ? 'Loading...' : 'Choose PDF File'}</span>
+                <span>{isLoading ? 'Loading...' : 'Choose File'}</span>
                 <input
                   type="file"
-                  accept="application/pdf,.pdf"
+                  accept={SUPPORTED_FILE_ACCEPT}
                   disabled={isLoading}
                   className="sr-only"
                   onChange={(e) => {

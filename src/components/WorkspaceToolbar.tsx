@@ -14,6 +14,8 @@ interface WorkspaceToolbarProps {
   numPages: number;
   scale: number;
   viewMode: ReaderViewMode;
+  supportsPageView?: boolean;
+  formatLabel?: string;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onPrevPage: () => void;
@@ -31,6 +33,8 @@ export function WorkspaceToolbar({
   numPages,
   scale,
   viewMode,
+  supportsPageView = true,
+  formatLabel,
   sidebarOpen,
   onToggleSidebar,
   onPrevPage,
@@ -42,6 +46,7 @@ export function WorkspaceToolbar({
   onReadCurrentPage,
 }: WorkspaceToolbarProps) {
   const zoomPercent = Math.round(scale * 100);
+  const unitLabel = supportsPageView ? 'Page' : 'Chapter';
 
   return (
     <div className="h-12 shrink-0 bg-white border-b border-[#E5E7EB] px-3 sm:px-4 flex items-center justify-between gap-3">
@@ -63,6 +68,11 @@ export function WorkspaceToolbar({
         >
           {title}
         </span>
+        {formatLabel && (
+          <span className="hidden lg:inline text-[11px] font-mono text-[#6B7280] shrink-0">
+            {formatLabel}
+          </span>
+        )}
       </div>
 
       {/* Center: Page controls + Mobile mode switch */}
@@ -72,19 +82,19 @@ export function WorkspaceToolbar({
             type="button"
             onClick={onPrevPage}
             disabled={currentPage <= 1}
-            aria-label="Previous page"
+            aria-label={`Previous ${unitLabel.toLowerCase()}`}
             className="p-1.5 text-[#374151] hover:bg-[#F3F4F6] disabled:text-[#D1D5DB] disabled:hover:bg-transparent rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <ChevronLeft className="w-4 h-4" aria-hidden="true" />
           </button>
           <span className="text-xs font-mono text-[#374151] tabular-nums whitespace-nowrap px-1">
-            Page {currentPage} of {numPages}
+            {unitLabel} {currentPage} of {numPages}
           </span>
           <button
             type="button"
             onClick={onNextPage}
             disabled={currentPage >= numPages}
-            aria-label="Next page"
+            aria-label={`Next ${unitLabel.toLowerCase()}`}
             className="p-1.5 text-[#374151] hover:bg-[#F3F4F6] disabled:text-[#D1D5DB] disabled:hover:bg-transparent rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -92,30 +102,32 @@ export function WorkspaceToolbar({
         </div>
 
         {/* Mobile view mode switch */}
-        <div className="flex md:hidden items-center p-0.5 bg-[#F3F4F6] rounded-md text-xs">
-          <button
-            type="button"
-            onClick={() => onChangeViewMode('pdf')}
-            className={`px-2 py-1 rounded font-medium whitespace-nowrap ${
-              viewMode === 'pdf'
-                ? 'bg-white text-[#111827] shadow-xs'
-                : 'text-[#6B7280]'
-            }`}
-          >
-            PDF
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeViewMode('transcript')}
-            className={`px-2 py-1 rounded font-medium whitespace-nowrap ${
-              viewMode === 'transcript'
-                ? 'bg-white text-[#111827] shadow-xs'
-                : 'text-[#6B7280]'
-            }`}
-          >
-            Text
-          </button>
-        </div>
+        {supportsPageView && (
+          <div className="flex md:hidden items-center p-0.5 bg-[#F3F4F6] rounded-md text-xs">
+            <button
+              type="button"
+              onClick={() => onChangeViewMode('pdf')}
+              className={`px-2 py-1 rounded font-medium whitespace-nowrap ${
+                viewMode === 'pdf'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280]'
+              }`}
+            >
+              Page
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeViewMode('transcript')}
+              className={`px-2 py-1 rounded font-medium whitespace-nowrap ${
+                viewMode === 'transcript'
+                  ? 'bg-white text-[#111827] shadow-xs'
+                  : 'text-[#6B7280]'
+              }`}
+            >
+              Text
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Right: Zoom & Read Page */}
@@ -157,7 +169,7 @@ export function WorkspaceToolbar({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
         >
           <Play className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Read Page</span>
+          <span className="hidden sm:inline">Read {unitLabel}</span>
           <span className="sm:hidden">Read</span>
         </button>
       </div>

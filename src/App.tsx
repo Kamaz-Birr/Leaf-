@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type DjVuDocument from 'djvujs-dist/library/src/DjVuDocument.js';
 import { AudioDock } from './components/AudioDock';
+import { DjVuPageCanvas } from './components/DjVuPageCanvas';
 import { PdfPageCanvas } from './components/PdfPageCanvas';
 import { ReaderSidebar } from './components/ReaderSidebar';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -15,6 +17,12 @@ import type {
   SearchMatch,
   SentenceSegment,
 } from './types/pdf';
+import { loadAnyDocumentFile } from './utils/documentLoader';
+import {
+  formatDisplayLabel,
+  isFixedLayoutFormat,
+  SUPPORTED_FILE_ACCEPT,
+} from './utils/ebookHtml';
 import { loadPdfFromBytes } from './utils/pdfEngine';
 import {
   buildSamplePdfBytes,
@@ -25,6 +33,7 @@ import {
 export default function App() {
   const [pdfDoc, setPdfDoc] = useState<LoadedPdfDocument | null>(null);
   const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
+  const [djvuDoc, setDjvuDoc] = useState<DjVuDocument | null>(null);
   const [currentPageNumber, setCurrentPageNumber] = useState<number>(1);
   const [viewMode, setViewMode] = useState<ReaderViewMode>('pdf');
   const [scale, setScale] = useState<number>(() => {
@@ -49,6 +58,10 @@ export default function App() {
     if (!pdfDoc) return [];
     return pdfDoc.pages.flatMap((page) => page.sentences);
   }, [pdfDoc]);
+
+  const supportsPageView = isFixedLayoutFormat(pdfDoc?.format);
+  const unitLabel = supportsPageView ? 'Page' : 'Chapter';
+  const formatLabel = pdfDoc ? formatDisplayLabel(pdfDoc.format) : undefined;
 
   const handleSentenceChange = useCallback((sentence: SentenceSegment) => {
     setCurrentPageNumber(sentence.pageNumber);
@@ -87,15 +100,16 @@ export default function App() {
 
       try {
         closeCurrentProxy();
+        setDjvuDoc(null);
         const result = await loadPdfFromBytes(bytes, meta);
         proxyRef.current = result.proxy;
-        setPdfDoc(result.document);
+        setPdfDoc({ ...result.document, format: 'pdf' });
         setPdfProxy(result.proxy);
         setCurrentPageNumber(1);
         setViewMode('pdf');
       } catch {
         setErrorMessage(
-          'Could not read this file as a valid PDF document. Please try another PDF.'
+          'Could not read this file as a valid PDF document. Please try another file.'
         );
       } finally {
         setIsLoading(false);
@@ -106,27 +120,37 @@ export default function App() {
 
   const handleSelectFile = useCallback(
     async (file: File) => {
-      const isPdf =
-        file.type === 'application/pdf' ||
-        file.name.toLowerCase().endsWith('.pdf');
-      if (!isPdf) {
-        setErrorMessage('Please choose a valid .pdf file.');
-        return;
-      }
+      setIsLoading(true);
+      setErrorMessage(null);
+      speech.stop();
+
       try {
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        await openPdfBytes(bytes, {
-          id: `file-${Date.now()}`,
-          title: file.name.replace(/\.pdf$/i, ''),
-          fileName: file.name,
-          fileSizeBytes: file.size,
-        });
-      } catch {
-        setErrorMessage('Failed to read the selected file.');
+        closeCurrentProxy();
+        setPdfProxy(null);
+        setDjvuDoc(null);
+
+        const loaded = await loadAnyDocumentFile(file);
+        if (loaded.pdfProxy) {
+          proxyRef.current = loaded.pdfProxy;
+          setPdfProxy(loaded.pdfProxy);
+        }
+        if (loaded.djvuDoc) {
+          setDjvuDoc(loaded.djvuDoc);
+        }
+        setPdfDoc(loaded.document);
+        setCurrentPageNumber(1);
+        setViewMode(isFixedLayoutFormat(loaded.format) ? 'pdf' : 'transcript');
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Could not open this document. Please check that it is a valid, DRM-free file.';
+        setErrorMessage(message);
+      } finally {
+        setIsLoading(false);
       }
     },
-    [openPdfBytes]
+    [closeCurrentProxy, speech]
   );
 
   const handleSelectSample = useCallback(
@@ -216,6 +240,7 @@ export default function App() {
     closeCurrentProxy();
     setPdfDoc(null);
     setPdfProxy(null);
+    setDjvuDoc(null);
     setErrorMessage(null);
   }, [closeCurrentProxy, speech]);
 
@@ -245,9 +270,9 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept={SUPPORTED_FILE_ACCEPT}
         className="hidden"
-        aria-label="Upload PDF file"
+        aria-label="Upload document file"
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) handleSelectFile(file);
@@ -257,14 +282,18 @@ export default function App() {
 
       <TopBar
         hasDocument={Boolean(pdfDoc)}
+        supportsPageView={supportsPageView}
         viewMode={viewMode}
-        onSelectViewMode={setViewMode}
+        onSelectViewMode={(mode) => {
+          if (mode === 'pdf' && !supportsPageView) return;
+          setViewMode(mode);
+        }}
         onGoLibrary={handleGoLibrary}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onTriggerUpload={() => fileInputRef.current?.click()}
       />
 
-      {!pdfDoc || !pdfProxy || !activePage ? (
+      {!pdfDoc || !activePage ? (
         <WelcomeScreen
           isLoading={isLoading}
           errorMessage={errorMessage}
@@ -280,6 +309,8 @@ export default function App() {
             numPages={pdfDoc.numPages}
             scale={scale}
             viewMode={viewMode}
+            supportsPageView={supportsPageView}
+            formatLabel={formatLabel}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((open) => !open)}
             onPrevPage={() =>
@@ -315,9 +346,19 @@ export default function App() {
             />
 
             <main className="flex-1 flex flex-col min-w-0 min-h-0">
-              {viewMode === 'pdf' ? (
+              {viewMode === 'pdf' && pdfProxy ? (
                 <PdfPageCanvas
                   proxy={pdfProxy}
+                  page={activePage}
+                  scale={scale}
+                  activeGlobalSentenceIndex={speech.activeIndex}
+                  playbackStatus={speech.status}
+                  autoScroll={autoScroll}
+                  onSelectSentence={(idx) => speech.playFrom(idx)}
+                />
+              ) : viewMode === 'pdf' && djvuDoc ? (
+                <DjVuPageCanvas
+                  djvuDoc={djvuDoc}
                   page={activePage}
                   scale={scale}
                   activeGlobalSentenceIndex={speech.activeIndex}
@@ -333,6 +374,7 @@ export default function App() {
                   activeWordRange={speech.activeWordRange}
                   playbackStatus={speech.status}
                   autoScroll={autoScroll}
+                  unitLabel={unitLabel}
                   onSelectSentence={(idx) => speech.playFrom(idx)}
                   onReadPage={handleReadPage}
                 />

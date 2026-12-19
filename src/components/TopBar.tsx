@@ -3,6 +3,7 @@ import type { ReaderViewMode } from '../types/pdf';
 
 interface TopBarProps {
   hasDocument: boolean;
+  supportsPageView?: boolean;
   viewMode: ReaderViewMode;
   onSelectViewMode: (mode: ReaderViewMode) => void;
   onGoLibrary: () => void;
@@ -12,6 +13,7 @@ interface TopBarProps {
 
 export function TopBar({
   hasDocument,
+  supportsPageView = true,
   viewMode,
   onSelectViewMode,
   onGoLibrary,
@@ -45,17 +47,22 @@ export function TopBar({
         </button>
         <button
           type="button"
-          disabled={!hasDocument}
+          disabled={!hasDocument || !supportsPageView}
           onClick={() => onSelectViewMode('pdf')}
+          title={
+            hasDocument && !supportsPageView
+              ? 'Page View is available for PDF and DjVu files'
+              : undefined
+          }
           className={`whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded ${
-            !hasDocument
+            !hasDocument || !supportsPageView
               ? 'text-[#9CA3AF] cursor-not-allowed'
               : viewMode === 'pdf'
                 ? 'text-[#2563EB] underline underline-offset-4'
                 : 'hover:text-[#111827] hover:underline underline-offset-4'
           }`}
         >
-          PDF Page
+          Page View
         </button>
         <button
           type="button"
@@ -88,7 +95,7 @@ export function TopBar({
           className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#111827] hover:bg-[#1F2937] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
         >
           <Upload className="w-4 h-4" aria-hidden="true" />
-          <span>Open PDF</span>
+          <span>Open File</span>
         </button>
       </div>
     </header>

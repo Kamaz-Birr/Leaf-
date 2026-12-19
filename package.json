@@ -15,12 +15,16 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@lingo-reader/epub-parser": "^0.4.7",
+    "@lingo-reader/mobi-parser": "^0.4.7",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "djvujs-dist": "^0.5.4",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^6.5.438",
+    "pngjs": "^7.0.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0"
