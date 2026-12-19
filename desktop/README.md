@@ -1,13 +1,44 @@
-# Leaf Desktop (NVIDIA TITAN RTX 24GB + Orpheus 3B)
+# Leaf Desktop (Tauri + `llama.cpp` + Orpheus 3B)
 
-This folder turns **Leaf** into a fully local, zero-quota desktop PDF reader powered by **Orpheus 3B (`canopylabs/orpheus-3b-0.1-ft`)** and the **SNAC 24 kHz** audio decoder.
+Leaf now supports a lightweight **Tauri v2 (Rust)** desktop shell that keeps your existing TypeScript/React UI and serves the compiled bundle directly—with **no Node.js dev server or Electron Chromium overhead at runtime**.
 
-## Hardware Notes (TITAN RTX 24GB / 64GB RAM)
-- **VRAM usage:** ~6.5–8 GB in `float16` (plenty of headroom on 24 GB VRAM).
-- **Precision:** Automatically selects `torch.float16` with `sdpa` attention on Turing (`sm_75`), avoiding BF16 emulation slowdowns.
-- **No cloud quotas:** Everything runs on `127.0.0.1`. Your PDFs and audio never leave your PC.
+## Fast Desktop Upgrade: Tauri (Recommended)
 
-## 1. Install Python Environment
+### 1. One-time prerequisites (Windows)
+- **Rust toolchain:** Install from [rustup.rs](https://rustup.rs) (default MSVC option).
+- **C++ Build Tools:** When installing via Microsoft's Build Tools installer, select **Desktop development with C++**.
+- *(Windows 10/11 already includes WebView2.)*
+
+### 2. Install Node deps & local `llama.cpp` voice engine (on `F:\Leaf`)
+```powershell
+npm install
+powershell -ExecutionPolicy Bypass -File desktop\setup_llamacpp.ps1
+```
+Everything voice-related lives under **`F:\Leaf`**:
+- `F:\Leaf\llama_cpp` — prebuilt Windows CUDA `llama-server.exe` + CUDA runtime DLLs
+- `F:\Leaf\models\Orpheus-3b-FT-Q8_0.gguf` — quantized Orpheus 3B weights (~3.5 GB, ungated)
+- `F:\Leaf\hf_cache` — SNAC 24 kHz audio decoder (~75 MB)
+- `F:\Leaf\logs` — background logs (`llama-server.log`, `orpheus-server.log`)
+
+*(Pass `-BaseDir "D:\MyLeafFolder"` to use a different drive.)*
+
+### 3. Build & launch Leaf (Tauri)
+```powershell
+npm run tauri:build
+.\desktop\start_tauri.bat
+```
+- The first Rust build takes a couple of minutes; after that, `.\desktop\start_tauri.bat` launches instantly with **zero console popup windows**.
+- Tauri automatically starts `llama-server.exe` and the Python SNAC bridge silently in the background, waits on health polling until ready, and shuts both down cleanly when you close Leaf.
+- For fast UI iteration during development: `npm run tauri:dev`.
+
+### Shipping to macOS (Apple Silicon)
+1. On a Mac with Xcode Command Line Tools + Rust installed, run `npm install` and generate the `.icns` icon with `npx tauri icon src-tauri/icons/128x128@2x.png`.
+2. Build the `.dmg`/`.app` with `npm run tauri:build` (add Apple Developer signing credentials when distributing publicly).
+3. On M1/M2/M3/M4 Macs, `llama.cpp` automatically uses **Metal** GPU acceleration with the same Orpheus GGUF model.
+
+---
+
+## Python Environment (SNAC 24 kHz decoder)
 ```bash
 # Linux / macOS
 python3 -m venv desktop/.venv
@@ -20,42 +51,9 @@ desktop\.venv\Scripts\activate
 pip install --upgrade pip
 pip install -r desktop/requirements.txt
 ```
-*(If PyTorch installs a CPU build on Windows, reinstall CUDA wheels from [pytorch.org](https://pytorch.org/get-started/locally/).)*
+*(If PyTorch installs a CPU build on Windows, reinstall CUDA wheels from [pytorch.org](https://pytorch.org/get-started/locally/), e.g. `desktop\.venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cu128`.)*
 
-## Fast GPU Mode (Recommended on Windows + TITAN RTX): `llama.cpp`
-Uses the prebuilt Windows CUDA `llama-server.exe` binary and the ungated **Orpheus 3B Q8_0 GGUF** (~3.5 GB) so generation runs **several times faster than real time**, with zero compilation and **no Hugging Face login required** for the main voice model. Everything installs onto **`F:\Leaf`**:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File desktop\setup_llamacpp.ps1
-.\desktop\start_desktop.bat
-```
-
-- `F:\Leaf\llama_cpp` — prebuilt `llama-server.exe` + CUDA runtime DLLs
-- `F:\Leaf\models\Orpheus-3b-FT-Q8_0.gguf` — quantized Orpheus 3B weights (~3.5 GB)
-- `F:\Leaf\hf_cache` — SNAC 24 kHz decoder (~75 MB)
-
-*(Pass `-BaseDir "D:\MyLeafFolder"` to use a different drive.)*
-
-## 2. Optional Fallback (`transformers`): Accept Gated Weights & Log In
-Only needed if you do **not** use `llama.cpp` above:
-1. Visit [canopylabs/orpheus-3b-0.1-ft](https://huggingface.co/canopylabs/orpheus-3b-0.1-ft) and accept the model license terms.
-2. With `desktop/.venv` still activated, log in:
-   ```bash
-   hf auth login
-   ```
-   *(On Windows PowerShell if `hf` isn't recognized, run `desktop\.venv\Scripts\python.exe -c "from huggingface_hub import login; login()"`.)*
-
-## 3. Install Node Dependencies & Optional Electron Shell
-```bash
-npm install
-npm install --no-save electron   # Launches Leaf in a standalone desktop window
-```
-
-## 4. Launch
+## Legacy Electron Launcher
+The older Electron wrapper is still available if you ever want it:
+- **Windows:** `.\desktop\start_desktop.bat`
 - **Linux:** `bash desktop/start_desktop.sh`
-- **Windows:** `.\desktop\start_desktop.bat` (or double-click `desktop\start_desktop.bat`)
-
-When the Orpheus server finishes loading on `http://127.0.0.1:8005`, Leaf automatically detects it and defaults to **Orpheus 3B (Local GPU)** voices (**Tara**, **Leah**, **Jess**, **Leo**, **Dan**, **Mia**, **Zac**, **Zoe**).
-
-### Optional: Custom Orpheus URL
-It automatically uses `http://127.0.0.1:8005`. Only set an `ORPHEUS_URL` environment variable if you run the Orpheus server on a different local port or LAN machine.

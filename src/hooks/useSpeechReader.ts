@@ -10,6 +10,11 @@ import {
 import type { PlaybackStatus, SentenceSegment } from '../types/pdf';
 import { findWordRangeAtProgress } from '../utils/audioSync';
 import {
+  getOrpheusHealthUrl,
+  getOrpheusTtsRequest,
+  normalizeOrpheusHealth,
+} from '../utils/runtime';
+import {
   estimateSentenceDurationMs,
   findWordRangeAtChar,
 } from '../utils/textSegmentation';
@@ -114,31 +119,54 @@ export function useSpeechReader({
   const startWatchdogRef = useRef<number | null>(null);
   const sessionTokenRef = useRef<number>(0);
 
-  // Detect local TITAN RTX Orpheus 3B server on startup and auto-select Tara when online
+  // Detect local TITAN RTX Orpheus 3B server on startup and auto-select Tara when online.
+  // In Tauri, retry briefly while llama.cpp + SNAC finish warming up behind the instant UI.
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/orpheus/health')
-      .then((res) => (res.ok ? res.json() : { available: false }))
-      .then((data: OrpheusHealthStatus) => {
-        if (cancelled) return;
-        const available = Boolean(data?.available);
-        setOrpheusStatus({
-          available,
-          device: data?.device,
-          vramGb: data?.vramGb ?? null,
-        });
-        if (available && !userManuallyPickedVoiceRef.current) {
-          voiceURIRef.current = DEFAULT_ORPHEUS_VOICE_ID;
-          setSelectedVoiceURI(DEFAULT_ORPHEUS_VOICE_ID);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
+    let timer: number | null = null;
+    let attempts = 0;
+    const maxAttempts = 15;
+    const healthUrl = getOrpheusHealthUrl();
+
+    const probe = () => {
+      attempts += 1;
+      fetch(healthUrl)
+        .then((res) => (res.ok ? res.json() : { available: false }))
+        .then((raw) => {
+          if (cancelled) return;
+          const data = normalizeOrpheusHealth(raw);
+          setOrpheusStatus({
+            available: data.available,
+            device: data.device,
+            vramGb: data.vramGb,
+          });
+          if (data.available) {
+            if (!userManuallyPickedVoiceRef.current) {
+              voiceURIRef.current = DEFAULT_ORPHEUS_VOICE_ID;
+              setSelectedVoiceURI(DEFAULT_ORPHEUS_VOICE_ID);
+            }
+            return;
+          }
+          if (attempts < maxAttempts) {
+            timer = window.setTimeout(probe, 2500);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
           setOrpheusStatus({ available: false });
-        }
-      });
+          if (attempts < maxAttempts) {
+            timer = window.setTimeout(probe, 2500);
+          }
+        });
+    };
+
+    probe();
+
     return () => {
       cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
     };
   }, []);
 
@@ -234,23 +262,37 @@ export function useSpeechReader({
         return existingPromise;
       }
 
-      const endpoint = isOrpheusVoiceId(voiceId)
-        ? '/api/orpheus/tts'
-        : '/api/tts';
+      const isOrpheus = isOrpheusVoiceId(voiceId);
+      const orpheusReq = isOrpheus ? getOrpheusTtsRequest(text, voiceId) : null;
+      const endpoint = orpheusReq ? orpheusReq.url : '/api/tts';
+      const body = orpheusReq ? orpheusReq.body : { text, voiceId };
 
       const requestPromise = (async () => {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, voiceId }),
-        });
+        let response: Response;
+        try {
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+        } catch (err) {
+          if (isOrpheus) {
+            throw new Error(
+              'Local Orpheus 3B server is still starting or offline. Check F:\\Leaf\\logs if it does not come online shortly.'
+            );
+          }
+          throw err;
+        }
 
         if (!response.ok) {
           let message = 'Could not generate narration audio.';
           try {
-            const payload = (await response.json()) as { error?: string };
-            if (payload?.error) {
-              message = payload.error;
+            const payload = (await response.json()) as {
+              error?: string;
+              detail?: string;
+            };
+            if (payload?.error || payload?.detail) {
+              message = payload.error || payload.detail || message;
             }
           } catch {
             // Keep default message
