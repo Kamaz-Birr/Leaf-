@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 import threading
+import time
 import wave
 from collections import OrderedDict
 from contextlib import asynccontextmanager
@@ -84,13 +85,15 @@ class OrpheusEngine:
         try:
             self.model = AutoModelForCausalLM.from_pretrained(
                 MODEL_ID,
-                torch_dtype=self.dtype,
+                dtype=self.dtype,
                 attn_implementation=attn_impl,
             ).to(self.device)
-        except Exception:
+            print(f"[Orpheus] Loaded with attention={attn_impl}")
+        except Exception as exc:
+            print(f"[Orpheus] attention={attn_impl} failed ({exc}); falling back to eager")
             self.model = AutoModelForCausalLM.from_pretrained(
                 MODEL_ID,
-                torch_dtype=self.dtype,
+                dtype=self.dtype,
                 attn_implementation="eager",
             ).to(self.device)
 
@@ -175,22 +178,29 @@ class OrpheusEngine:
                 return self.cache[cache_key]
 
             input_ids = self._build_prompt_ids(voice, text)
-            # Dynamic budget: ~14 audio tokens per word-scaled chunk + headroom
+            attention_mask = torch.ones_like(input_ids)
+            # Orpheus emits ~82 tokens/sec of audio (~27 tokens/word at ~3 words/sec);
+            # 42 tokens/word leaves headroom while preventing long runaway hangs.
             word_count = max(1, len(text.split()))
-            max_new_tokens = min(2048, max(350, word_count * 75))
+            max_new_tokens = min(1400, max(210, word_count * 42))
 
+            t0 = time.perf_counter()
             with torch.inference_mode():
                 generated = self.model.generate(
                     input_ids=input_ids,
+                    attention_mask=attention_mask,
                     max_new_tokens=max_new_tokens,
                     do_sample=True,
                     temperature=temperature,
                     top_p=top_p,
                     repetition_penalty=repetition_penalty,
                     eos_token_id=END_OF_SPEECH,
+                    pad_token_id=END_OF_TEXT,
+                    use_cache=True,
                 )
 
             output_ids = generated[0][input_ids.shape[1] :].tolist()
+            elapsed = time.perf_counter() - t0
 
             # Extract tokens between START_OF_SPEECH (if emitted) and END_OF_SPEECH
             if START_OF_SPEECH in output_ids:
@@ -202,6 +212,13 @@ class OrpheusEngine:
 
             audio_tokens = [tok for tok in output_ids if tok >= AUDIO_TOKEN_OFFSET]
             wav_bytes = self._decode_snac_tokens(audio_tokens)
+            audio_sec = max(0.01, (len(wav_bytes) - 44) / (SAMPLE_RATE * 2))
+            tok_per_sec = len(output_ids) / max(0.01, elapsed)
+            print(
+                f"[Orpheus] {len(output_ids)} tok in {elapsed:.1f}s "
+                f"({tok_per_sec:.0f} tok/s) -> {audio_sec:.1f}s audio "
+                f"({audio_sec / max(0.01, elapsed):.2f}x RT)"
+            )
 
             self.cache[cache_key] = wav_bytes
             if len(self.cache) > MAX_CACHE_ENTRIES:

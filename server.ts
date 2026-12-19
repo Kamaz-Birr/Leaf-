@@ -251,7 +251,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000);
+    const timeout = setTimeout(() => controller.abort(), 180000);
     try {
       const upstream = await fetch(`${ORPHEUS_BASE_URL}/tts`, {
         method: 'POST',
@@ -283,7 +283,14 @@ async function startServer() {
       res.setHeader('Content-Length', String(wavBuffer.byteLength));
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.send(wavBuffer);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        res.status(504).json({
+          error:
+            'Local Orpheus 3B timed out waiting for this sentence. It may still be busy generating—wait a moment and press Play again.',
+        });
+        return;
+      }
       res.status(503).json({
         error:
           'Local Orpheus 3B server is offline. Run desktop/start_desktop.sh (or .bat) on your TITAN RTX PC, or choose another voice.',

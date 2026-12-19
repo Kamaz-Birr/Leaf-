@@ -348,20 +348,9 @@ export function useSpeechReader({
       const list = sentencesRef.current;
       const nextSentence = list[currentIndex + 1];
       if (!nextSentence) return;
-      void fetchNeuralClipUrl(nextSentence.text, voiceId)
-        .then(() => {
-          // Only prefetch 2 sentences ahead for local GPU (no cloud rate limits)
-          if (!isOrpheusVoiceId(voiceId)) return;
-          const twoAhead = list[currentIndex + 2];
-          if (twoAhead && statusRef.current === 'playing') {
-            void fetchNeuralClipUrl(twoAhead.text, voiceId).catch(() => {
-              // Ignore silent background prefetch errors
-            });
-          }
-        })
-        .catch(() => {
-          // Ignore silent background prefetch errors
-        });
+      void fetchNeuralClipUrl(nextSentence.text, voiceId).catch(() => {
+        // Ignore silent background prefetch errors
+      });
     },
     [fetchNeuralClipUrl]
   );
