@@ -95,7 +95,7 @@ if ((Test-Path $ModelFile) -and ((Get-Item $ModelFile).Length -gt 1GB)) {
 }
 
 Write-Host ""
-Write-Host "Done! Everything is installed on $BaseDir:" -ForegroundColor Green
+Write-Host "Done! Everything is installed on ${BaseDir}:" -ForegroundColor Green
 Write-Host "  llama.cpp : $LlamaDir"
 Write-Host "  Model     : $ModelFile"
 Write-Host "  HF cache  : $HfCacheDir (SNAC 24kHz decoder ~75 MB)"
