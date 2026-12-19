@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Tauri / Rust build output
+src-tauri/target/
+src-tauri/gen/
+
+# Python virtual environment and cache
+desktop/.venv/
+desktop/data/
+**/__pycache__/
+*.py[cod]
