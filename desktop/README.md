@@ -22,13 +22,28 @@ pip install -r desktop/requirements.txt
 ```
 *(If PyTorch installs a CPU build on Windows, reinstall CUDA wheels from [pytorch.org](https://pytorch.org/get-started/locally/).)*
 
-## 2. Accept Gated Weights & Log In to Hugging Face
+## Fast GPU Mode (Recommended on Windows + TITAN RTX): `llama.cpp`
+Uses the prebuilt Windows CUDA `llama-server.exe` binary and the ungated **Orpheus 3B Q8_0 GGUF** (~3.5 GB) so generation runs **several times faster than real time**, with zero compilation and **no Hugging Face login required** for the main voice model. Everything installs onto **`F:\Leaf`**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\setup_llamacpp.ps1
+.\desktop\start_desktop.bat
+```
+
+- `F:\Leaf\llama_cpp` — prebuilt `llama-server.exe` + CUDA runtime DLLs
+- `F:\Leaf\models\Orpheus-3b-FT-Q8_0.gguf` — quantized Orpheus 3B weights (~3.5 GB)
+- `F:\Leaf\hf_cache` — SNAC 24 kHz decoder (~75 MB)
+
+*(Pass `-BaseDir "D:\MyLeafFolder"` to use a different drive.)*
+
+## 2. Optional Fallback (`transformers`): Accept Gated Weights & Log In
+Only needed if you do **not** use `llama.cpp` above:
 1. Visit [canopylabs/orpheus-3b-0.1-ft](https://huggingface.co/canopylabs/orpheus-3b-0.1-ft) and accept the model license terms.
 2. With `desktop/.venv` still activated, log in:
    ```bash
    hf auth login
    ```
-   *(On Windows PowerShell if `hf` isn't recognized, run `desktop\.venv\Scripts\hf.exe auth login` or `desktop\.venv\Scripts\python.exe -c "from huggingface_hub import login; login()"`.)*
+   *(On Windows PowerShell if `hf` isn't recognized, run `desktop\.venv\Scripts\python.exe -c "from huggingface_hub import login; login()"`.)*
 
 ## 3. Install Node Dependencies & Optional Electron Shell
 ```bash
@@ -38,7 +53,7 @@ npm install --no-save electron   # Launches Leaf in a standalone desktop window
 
 ## 4. Launch
 - **Linux:** `bash desktop/start_desktop.sh`
-- **Windows:** Double-click `desktop\start_desktop.bat`
+- **Windows:** `.\desktop\start_desktop.bat` (or double-click `desktop\start_desktop.bat`)
 
 When the Orpheus server finishes loading on `http://127.0.0.1:8005`, Leaf automatically detects it and defaults to **Orpheus 3B (Local GPU)** voices (**Tara**, **Leah**, **Jess**, **Leo**, **Dan**, **Mia**, **Zac**, **Zoe**).
 
