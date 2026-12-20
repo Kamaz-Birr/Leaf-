@@ -301,7 +301,7 @@ fn walk_folder_for_books(
     out: &mut Vec<ScannedBookEntry>,
 ) {
     const MAX_DEPTH: usize = 6;
-    const MAX_FILES: usize = 2500;
+    const MAX_FILES: usize = 10000;
     if depth > MAX_DEPTH || out.len() >= MAX_FILES {
         return;
     }
@@ -481,6 +481,99 @@ fn read_library_file(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+fn cache_root_dir() -> PathBuf {
+    resolve_data_dir().join("cache")
+}
+
+fn covers_cache_dir() -> PathBuf {
+    cache_root_dir().join("covers")
+}
+
+/// Deterministic 64-bit FNV-1a hex hash so book IDs map safely to flat filenames
+/// with zero risk of path traversal across OSes or Rust upgrades.
+fn hash_book_id_hex(book_id: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in book_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn write_atomic_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|_| "Could not create cache directory.".to_string())?;
+    }
+    let tmp_name = format!(
+        "{}.tmp",
+        target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("cache")
+    );
+    let tmp_path = target.with_file_name(tmp_name);
+    fs::write(&tmp_path, bytes).map_err(|_| "Could not write cache file.".to_string())?;
+    fs::rename(&tmp_path, target).map_err(|_| {
+        let _ = fs::remove_file(&tmp_path);
+        "Could not finalize cache file.".to_string()
+    })
+}
+
+#[tauri::command]
+fn load_library_cache() -> Result<Option<String>, String> {
+    let index_path = cache_root_dir().join("library_index.json");
+    if !index_path.exists() {
+        return Ok(None);
+    }
+    let meta = fs::metadata(&index_path).map_err(|_| "Could not inspect library cache.".to_string())?;
+    if meta.len() > 50_000_000 {
+        return Err("Library cache exceeds size limit.".to_string());
+    }
+    let content = fs::read_to_string(&index_path).map_err(|_| "Could not read library cache.".to_string())?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn save_library_cache(json: String) -> Result<(), String> {
+    if json.len() > 50_000_000 {
+        return Err("Library cache exceeds size limit.".to_string());
+    }
+    let index_path = cache_root_dir().join("library_index.json");
+    write_atomic_bytes(&index_path, json.as_bytes())
+}
+
+#[tauri::command]
+fn save_cover_cache(book_id: String, data_url: String) -> Result<(), String> {
+    let trimmed = data_url.trim();
+    if !trimmed.starts_with("data:image/") || trimmed.len() > 2_500_000 {
+        return Err("Invalid or oversized cover image data.".to_string());
+    }
+    let file_path = covers_cache_dir().join(format!("{}.cover", hash_book_id_hex(&book_id)));
+    write_atomic_bytes(&file_path, trimmed.as_bytes())
+}
+
+#[tauri::command]
+fn load_cover_cache(book_id: String) -> Result<Option<String>, String> {
+    let file_path = covers_cache_dir().join(format!("{}.cover", hash_book_id_hex(&book_id)));
+    if !file_path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&file_path).map_err(|_| "Could not read cached cover.".to_string())?;
+    if !content.starts_with("data:image/") {
+        return Ok(None);
+    }
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn delete_cover_cache(book_id: String) -> Result<(), String> {
+    let file_path = covers_cache_dir().join(format!("{}.cover", hash_book_id_hex(&book_id)));
+    if file_path.exists() {
+        let _ = fs::remove_file(&file_path);
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -492,7 +585,12 @@ pub fn run() {
             get_runtime_info,
             pick_library_folder,
             scan_library_folders,
-            read_library_file
+            read_library_file,
+            load_library_cache,
+            save_library_cache,
+            save_cover_cache,
+            load_cover_cache,
+            delete_cover_cache
         ])
         .setup(|app| {
             let state = app.state::<ManagedProcesses>();

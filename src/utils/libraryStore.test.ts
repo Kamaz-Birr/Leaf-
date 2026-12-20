@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { LibraryBook } from '../types/library.ts';
 import {
   cleanBookTitleForSearch,
+  compactBooksForPersistence,
   countBooksByCategory,
   filterLibraryBooks,
   MAX_RECENT_BOOKS,
@@ -11,6 +12,7 @@ import {
   sanitizeImageUrl,
   stripHtmlToPlainText,
   upsertRecentBookId,
+  validateCachedLibraryBooks,
 } from './libraryStore.ts';
 
 function makeBook(overrides: Partial<LibraryBook> & Pick<LibraryBook, 'id' | 'title' | 'format'>): LibraryBook {
@@ -154,4 +156,34 @@ test('resolveResumeSentence restores exact spoken sentence and derives its true 
     pageNumber: 2,
   });
 });
+
+test('compactBooksForPersistence strips large inline data URLs and validateCachedLibraryBooks rejects malformed entries', () => {
+  const hugeDataUrl = `data:image/jpeg;base64,${'A'.repeat(5000)}`;
+  const bookWithHugeCover = makeBook({
+    id: 'big-1',
+    title: 'Big Cover',
+    format: 'epub',
+    coverUrl: hugeDataUrl,
+  });
+  const bookWithHttps = makeBook({
+    id: 'web-1',
+    title: 'Web Cover',
+    format: 'pdf',
+    coverUrl: 'https://covers.openlibrary.org/b/id/1-L.jpg',
+  });
+
+  const compacted = compactBooksForPersistence([bookWithHugeCover, bookWithHttps]);
+  assert.equal(compacted[0].coverUrl, undefined);
+  assert.equal(compacted[0].hasStoredCover, true);
+  assert.equal(compacted[1].coverUrl, bookWithHttps.coverUrl);
+
+  const validated = validateCachedLibraryBooks([
+    null,
+    { bad: true },
+    { id: 'ok-1', title: 'Valid Book', fileName: 'valid.epub', format: 'epub', fileSizeBytes: 10, source: 'folder', favourite: false, markedAsRead: false, hasStartedReading: false, addedAt: 1 },
+  ]);
+  assert.ok(validated.some((b) => b.id === 'ok-1'));
+  assert.ok(!validated.some((b) => (b as { bad?: boolean }).bad));
+});
+
 

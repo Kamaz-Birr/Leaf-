@@ -4,6 +4,7 @@ import {
   BookOpen,
   FolderPlus,
   Loader2,
+  RefreshCw,
   SlidersHorizontal,
   Upload,
   X,
@@ -210,11 +211,15 @@ export function LibraryView({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={onAddFolder}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#374151] dark:text-[#D1D5DB] bg-white dark:bg-[#17191E] border border-[#E5E7EB] dark:border-[#272A32] hover:bg-[#F9FAFB] dark:hover:bg-[#23262F] rounded-lg transition-colors whitespace-nowrap"
+                onClick={onRescanFolders}
+                disabled={isScanningFolders}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#374151] dark:text-[#D1D5DB] bg-white dark:bg-[#17191E] border border-[#E5E7EB] dark:border-[#272A32] hover:bg-[#F9FAFB] dark:hover:bg-[#23262F] disabled:opacity-60 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap"
               >
-                <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add Folder</span>
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isScanningFolders ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isScanningFolders ? 'Refreshing...' : 'Refresh Library'}</span>
               </button>
             </div>
           </div>

@@ -8,7 +8,13 @@ import {
 } from '../types/library.ts';
 import type { DocumentFormat } from '../types/pdf.ts';
 import { normalizeTitleForLookup, parseBookFilename } from './filenameParser.ts';
+import { isTauriApp } from './runtime.ts';
 import { SAMPLE_DOCUMENTS, type SampleDocumentSpec } from './samplePdf.ts';
+import {
+  deleteNativeCoverCache,
+  loadNativeCoverCache,
+  saveNativeCoverCache,
+} from './tauriBridge.ts';
 
 export const SETTINGS_STORAGE_KEY = 'leaf.settings.v1';
 export const FOLDERS_STORAGE_KEY = 'leaf.folders.v1';
@@ -382,25 +388,42 @@ export function loadLibraryBooks(): LibraryBook[] {
   }
 }
 
+export function compactBooksForPersistence(books: LibraryBook[]): LibraryBook[] {
+  let needsCompact = false;
+  for (let i = 0; i < books.length; i++) {
+    const c = books[i].coverUrl;
+    if (c && c.startsWith('data:') && c.length > 4000) {
+      needsCompact = true;
+      break;
+    }
+  }
+  if (!needsCompact) return books;
+  return books.map((book) =>
+    book.coverUrl && book.coverUrl.startsWith('data:') && book.coverUrl.length > 4000
+      ? { ...book, coverUrl: undefined, hasStoredCover: true }
+      : book
+  );
+}
+
+export function validateCachedLibraryBooks(raw: unknown): LibraryBook[] {
+  if (!Array.isArray(raw)) return mergeSampleBooks([]);
+  const valid = raw.filter(
+    (b): b is LibraryBook =>
+      Boolean(b) &&
+      typeof b === 'object' &&
+      typeof (b as LibraryBook).id === 'string' &&
+      typeof (b as LibraryBook).title === 'string' &&
+      typeof (b as LibraryBook).fileName === 'string' &&
+      typeof (b as LibraryBook).format === 'string'
+  );
+  return mergeSampleBooks(valid);
+}
+
 export function saveLibraryBooks(books: LibraryBook[]): void {
   if (typeof window === 'undefined') return;
   try {
-    // Never persist huge base64 data URLs inside localStorage; those belong in IndexedDB.
-    let needsCompact = false;
-    for (let i = 0; i < books.length; i++) {
-      const c = books[i].coverUrl;
-      if (c && c.startsWith('data:') && c.length > 4000) {
-        needsCompact = true;
-        break;
-      }
-    }
-    const payload = needsCompact
-      ? books.map((book) =>
-          book.coverUrl && book.coverUrl.startsWith('data:') && book.coverUrl.length > 4000
-            ? { ...book, coverUrl: undefined, hasStoredCover: true }
-            : book
-        )
-      : books;
+    // Never persist huge base64 data URLs inside localStorage; those belong on disk / IndexedDB.
+    const payload = compactBooksForPersistence(books);
     window.localStorage.setItem(BOOKS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota errors
@@ -600,28 +623,46 @@ export async function loadStoredCoverCached(bookId: string): Promise<string | nu
   if (cached) return cached;
   const existing = coverInFlight.get(bookId);
   if (existing) return existing;
-  const promise = idbGet<string>(STORE_COVERS, bookId)
-    .then((value) => {
-      if (value) setCoverInCache(bookId, value);
-      return value;
-    })
-    .finally(() => {
-      coverInFlight.delete(bookId);
-    });
+  const promise = (async () => {
+    if (isTauriApp()) {
+      const diskCover = await loadNativeCoverCache(bookId);
+      if (diskCover) {
+        setCoverInCache(bookId, diskCover);
+        return diskCover;
+      }
+    }
+    const idbCover = await idbGet<string>(STORE_COVERS, bookId);
+    if (idbCover) {
+      setCoverInCache(bookId, idbCover);
+      // Warm disk cache lazily when migrating from older IndexedDB-only desktop builds
+      if (isTauriApp()) {
+        void saveNativeCoverCache(bookId, idbCover);
+      }
+    }
+    return idbCover;
+  })().finally(() => {
+    coverInFlight.delete(bookId);
+  });
   coverInFlight.set(bookId, promise);
   return promise;
 }
 
 export const saveStoredCover = (bookId: string, dataUrl: string) => {
   setCoverInCache(bookId, dataUrl);
+  if (isTauriApp()) {
+    return saveNativeCoverCache(bookId, dataUrl);
+  }
   return idbPut(STORE_COVERS, bookId, dataUrl);
 };
 
 export const getStoredCover = (bookId: string) =>
-  idbGet<string>(STORE_COVERS, bookId);
+  isTauriApp() ? loadNativeCoverCache(bookId) : idbGet<string>(STORE_COVERS, bookId);
 
 export const deleteStoredCover = (bookId: string) => {
   evictCoverFromCache(bookId);
+  if (isTauriApp()) {
+    void deleteNativeCoverCache(bookId);
+  }
   return idbDelete(STORE_COVERS, bookId);
 };
 

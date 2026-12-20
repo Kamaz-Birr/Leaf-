@@ -40,6 +40,7 @@ import { parseBookFilename } from './utils/filenameParser';
 import {
   buildBookIdFromFile,
   buildBookIdFromPath,
+  compactBooksForPersistence,
   countBooksByCategory,
   deleteStoredCover,
   deleteStoredDirHandle,
@@ -63,12 +64,15 @@ import {
   saveStoredFile,
   saveWatchedFolders,
   upsertRecentBookId,
+  validateCachedLibraryBooks,
 } from './utils/libraryStore';
 import { isTauriApp } from './utils/runtime';
 import { buildSamplePdfBytes, SAMPLE_DOCUMENTS } from './utils/samplePdf';
 import {
+  loadNativeLibraryCache,
   pickNativeLibraryFolder,
   readNativeLibraryFile,
+  saveNativeLibraryCache,
   scanNativeLibraryFolders,
 } from './utils/tauriBridge';
 
@@ -176,6 +180,9 @@ export default function App() {
   const attemptedCoverIdsRef = useRef<Set<string>>(new Set());
   const isExtractingCoversRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
+  const diskCacheHydratedRef = useRef<boolean>(!isTauriApp());
+  const recentIdsRef = useRef<string[]>(recentIds);
+  recentIdsRef.current = recentIds;
 
   // Apply Dark Mode class & highlight / text-size CSS variables
   useEffect(() => {
@@ -211,6 +218,14 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       saveLibraryBooks(books);
+      if (isTauriApp() && diskCacheHydratedRef.current) {
+        void saveNativeLibraryCache({
+          books: compactBooksForPersistence(books),
+          watchedFolders: watchedFoldersRef.current,
+          recentIds: recentIdsRef.current,
+          savedAt: Date.now(),
+        });
+      }
     }, 1200);
     return () => {
       window.clearTimeout(timer);
@@ -220,6 +235,14 @@ export default function App() {
   useEffect(() => {
     const flush = () => {
       saveLibraryBooks(booksRef.current);
+      if (isTauriApp() && diskCacheHydratedRef.current) {
+        void saveNativeLibraryCache({
+          books: compactBooksForPersistence(booksRef.current),
+          watchedFolders: watchedFoldersRef.current,
+          recentIds: recentIdsRef.current,
+          savedAt: Date.now(),
+        });
+      }
     };
     window.addEventListener('pagehide', flush);
     return () => {
@@ -232,34 +255,57 @@ export default function App() {
     saveRecentBookIds(recentIds);
   }, [recentIds]);
 
-  // Verify stored cover keys on launch without loading megabytes of base64 images into React state.
-  // BookCover fetches each visible tile's cover lazily from IndexedDB via a bounded LRU cache.
+  // On desktop launch, hydrate instantly from <data_dir>/cache/library_index.json (bypasses localStorage caps).
+  // Then verify stored cover keys without loading megabytes of base64 images into React state.
   useEffect(() => {
     isMountedRef.current = true;
     let cancelled = false;
-    void getStoredCoverKeySet()
-      .then((storedKeys) => {
-        if (cancelled) return;
-        setBooks((prev) => {
-          let changed = false;
-          const next = prev.map((book) => {
-            const exists = storedKeys.has(book.id);
-            if (exists && !book.hasStoredCover) {
-              changed = true;
-              return { ...book, hasStoredCover: true };
-            }
-            if (!exists && book.hasStoredCover && !book.coverUrl) {
-              changed = true;
-              return { ...book, hasStoredCover: false };
-            }
-            return book;
-          });
-          return changed ? next : prev;
-        });
-      })
-      .finally(() => {
+
+    const hydrate = async () => {
+      if (isTauriApp()) {
+        const disk = await loadNativeLibraryCache();
+        if (!cancelled && disk) {
+          if (Array.isArray(disk.books) && disk.books.length > 0) {
+            const loadedBooks = validateCachedLibraryBooks(disk.books);
+            setBooks(loadedBooks);
+            booksRef.current = loadedBooks;
+          }
+          if (Array.isArray(disk.watchedFolders) && disk.watchedFolders.length > 0) {
+            setWatchedFolders(disk.watchedFolders);
+            watchedFoldersRef.current = disk.watchedFolders;
+          }
+          if (Array.isArray(disk.recentIds)) {
+            setRecentIds(disk.recentIds);
+            recentIdsRef.current = disk.recentIds;
+          }
+        }
+        diskCacheHydratedRef.current = true;
         if (!cancelled) setCoversHydrated(true);
+        return;
+      }
+
+      const storedKeys = await getStoredCoverKeySet();
+      if (cancelled) return;
+      setBooks((prev) => {
+        let changed = false;
+        const next = prev.map((book) => {
+          const exists = storedKeys.has(book.id);
+          if (exists && !book.hasStoredCover) {
+            changed = true;
+            return { ...book, hasStoredCover: true };
+          }
+          if (!exists && book.hasStoredCover && !book.coverUrl) {
+            changed = true;
+            return { ...book, hasStoredCover: false };
+          }
+          return book;
+        });
+        return changed ? next : prev;
       });
+      if (!cancelled) setCoversHydrated(true);
+    };
+
+    void hydrate();
     return () => {
       cancelled = true;
       isMountedRef.current = false;
@@ -415,6 +461,14 @@ export default function App() {
 
   const flushLibraryNow = useCallback(() => {
     saveLibraryBooks(booksRef.current);
+    if (isTauriApp() && diskCacheHydratedRef.current) {
+      void saveNativeLibraryCache({
+        books: compactBooksForPersistence(booksRef.current),
+        watchedFolders: watchedFoldersRef.current,
+        recentIds: recentIdsRef.current,
+        savedAt: Date.now(),
+      });
+    }
   }, []);
 
   const handleSentenceChange = useCallback(
