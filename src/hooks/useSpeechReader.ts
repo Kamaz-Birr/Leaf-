@@ -35,6 +35,9 @@ export interface OrpheusHealthStatus {
 
 interface UseSpeechReaderOptions {
   sentences: SentenceSegment[];
+  initialSentenceIndex?: number;
+  defaultVoiceURI?: string;
+  defaultRate?: number;
   onSentenceChange?: (sentence: SentenceSegment) => void;
 }
 
@@ -43,6 +46,9 @@ const DEVICE_VOICE_PREFIX = 'device::';
 
 export function useSpeechReader({
   sentences,
+  initialSentenceIndex = 0,
+  defaultVoiceURI,
+  defaultRate,
   onSentenceChange,
 }: UseSpeechReaderOptions) {
   const [status, setStatus] = useState<PlaybackStatus>('idle');
@@ -53,10 +59,10 @@ export function useSpeechReader({
     start: number;
     end: number;
   } | null>(null);
-  const [rate, setRateState] = useState<number>(1.0);
+  const [rate, setRateState] = useState<number>(defaultRate ?? 1.0);
   const [deviceVoices, setDeviceVoices] = useState<SpeechVoiceOption[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>(
-    DEFAULT_EDITORIAL_VOICE_ID
+    defaultVoiceURI || DEFAULT_EDITORIAL_VOICE_ID
   );
   const [orpheusStatus, setOrpheusStatus] = useState<OrpheusHealthStatus>({
     available: false,
@@ -96,7 +102,9 @@ export function useSpeechReader({
   const voiceURIRef = useRef(selectedVoiceURI);
   voiceURIRef.current = selectedVoiceURI;
 
-  const userManuallyPickedVoiceRef = useRef<boolean>(false);
+  const userManuallyPickedVoiceRef = useRef<boolean>(Boolean(defaultVoiceURI));
+  const initialIndexRef = useRef<number>(initialSentenceIndex);
+  initialIndexRef.current = initialSentenceIndex;
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -354,7 +362,11 @@ export function useSpeechReader({
     setStatus('idle');
     setIsBuffering(false);
     setAudioError(null);
-    setActiveIndex(0);
+    const clamped =
+      sentences.length > 0
+        ? Math.max(0, Math.min(initialIndexRef.current, sentences.length - 1))
+        : 0;
+    setActiveIndex(clamped);
     setActiveWordRange(null);
   }, [sentences, cancelSpeechEngine]);
 

@@ -1,9 +1,31 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: "Source Serif 4", ui-serif, Georgia, Cambria, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --leaf-highlight-playing-bg: rgba(250, 204, 21, 0.36);
+  --leaf-highlight-playing-ring: rgba(202, 138, 4, 0.45);
+  --leaf-highlight-playing-text: #111827;
+  --leaf-highlight-active-bg: rgba(254, 249, 195, 0.85);
+  --leaf-highlight-active-ring: rgba(234, 179, 8, 0.4);
+  --leaf-highlight-active-text: #713f12;
+  --leaf-highlight-word-bg: rgba(217, 119, 6, 0.24);
+  --leaf-highlight-word-text: #78350f;
+  --leaf-overlay-playing-bg: rgba(250, 204, 21, 0.38);
+  --leaf-overlay-playing-ring: rgba(202, 138, 4, 0.5);
+  --leaf-reader-font-size: 17px;
+}
+
+.dark {
+  color-scheme: dark;
+  --leaf-highlight-playing-text: #f9fafb;
+  --leaf-highlight-active-text: #f3f4f6;
+  --leaf-highlight-word-text: #ffffff;
 }
 
 @layer base {
@@ -12,6 +34,12 @@
     font-family: var(--font-sans);
     background-color: #f7f7f8;
     color: #111827;
+  }
+
+  .dark html,
+  html.dark body {
+    background-color: #0f1115;
+    color: #f3f4f6;
   }
 
   button,
@@ -26,6 +54,33 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+.leaf-sentence-playing {
+  background-color: var(--leaf-highlight-playing-bg);
+  color: var(--leaf-highlight-playing-text);
+  box-shadow: inset 0 0 0 1px var(--leaf-highlight-playing-ring);
+}
+
+.leaf-sentence-active {
+  background-color: var(--leaf-highlight-active-bg);
+  color: var(--leaf-highlight-active-text);
+  box-shadow: inset 0 0 0 1px var(--leaf-highlight-active-ring);
+}
+
+.leaf-word-mark {
+  background-color: var(--leaf-highlight-word-bg);
+  color: var(--leaf-highlight-word-text);
+}
+
+.leaf-overlay-playing {
+  background-color: var(--leaf-overlay-playing-bg);
+  box-shadow: inset 0 0 0 1px var(--leaf-overlay-playing-ring);
+}
+
+.dark .leaf-sentence-active {
+  background-color: var(--leaf-highlight-playing-bg);
+  color: #f9fafb;
 }
 
 @media (prefers-reduced-motion: reduce) {

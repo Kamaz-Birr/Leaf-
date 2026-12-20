@@ -1,10 +1,11 @@
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use tauri::{Manager, RunEvent};
 
 #[cfg(target_os = "windows")]
@@ -277,6 +278,209 @@ fn get_runtime_info() -> RuntimeInfo {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScannedBookEntry {
+    path: String,
+    file_name: String,
+    extension: String,
+    size_bytes: u64,
+    modified_ms: u64,
+    folder_root: String,
+}
+
+fn is_supported_ebook_ext(ext: &str) -> bool {
+    matches!(ext, "pdf" | "epub" | "mobi" | "azw" | "azw3" | "djvu" | "djv")
+}
+
+fn walk_folder_for_books(
+    dir: &Path,
+    folder_root: &str,
+    depth: usize,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<ScannedBookEntry>,
+) {
+    const MAX_DEPTH: usize = 6;
+    const MAX_FILES: usize = 2500;
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+        return;
+    }
+
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    for entry in entries.flatten() {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.starts_with('.') {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            walk_folder_for_books(&path, folder_root, depth + 1, seen, out);
+        } else if file_type.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !is_supported_ebook_ext(&ext) {
+                continue;
+            }
+            let path_str = path.to_string_lossy().into_owned();
+            let dedup_key = path_str.to_ascii_lowercase();
+            if !seen.insert(dedup_key) {
+                continue;
+            }
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+
+            out.push(ScannedBookEntry {
+                path: path_str,
+                file_name,
+                extension: ext,
+                size_bytes: meta.len(),
+                modified_ms,
+                folder_root: folder_root.to_string(),
+            });
+        }
+    }
+}
+
+#[tauri::command]
+fn pick_library_folder() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "$f = New-Object System.Windows.Forms.FolderBrowserDialog; ",
+            "$f.Description = 'Select a folder containing your ebooks'; ",
+            "$f.ShowNewFolderButton = $false; ",
+            "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ",
+            "  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+            "  Write-Output $f.SelectedPath ",
+            "}"
+        );
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        hide_console_if_windows(&mut cmd);
+        let output = cmd.output().ok()?;
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose folder with prompt \"Select a folder containing your ebooks\")",
+            ])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        }
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let output = Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=Select ebook folder"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        }
+    }
+}
+
+#[tauri::command]
+fn scan_library_folders(folders: Vec<String>) -> Vec<ScannedBookEntry> {
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+    for raw_folder in folders {
+        let trimmed = raw_folder.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if path.is_dir() {
+            walk_folder_for_books(path, trimmed, 0, &mut seen, &mut results);
+        }
+    }
+    results
+}
+
+#[tauri::command]
+fn read_library_file(
+    path: String,
+    allowed_roots: Vec<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let target = PathBuf::from(path.trim());
+    let ext = target
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !is_supported_ebook_ext(&ext) {
+        return Err("Unsupported ebook file extension.".to_string());
+    }
+
+    let canonical_target =
+        fs::canonicalize(&target).map_err(|_| "Could not locate that file on disk.".to_string())?;
+
+    let is_allowed = allowed_roots.iter().any(|root| {
+        let root_path = Path::new(root.trim());
+        fs::canonicalize(root_path)
+            .map(|canon_root| canonical_target.starts_with(&canon_root))
+            .unwrap_or(false)
+    });
+
+    if !is_allowed {
+        return Err("That file is outside your configured library folders.".to_string());
+    }
+
+    let bytes =
+        fs::read(&canonical_target).map_err(|_| "Failed to read ebook file from disk.".to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -284,7 +488,12 @@ pub fn run() {
             llama: Mutex::new(None),
             orpheus: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![get_runtime_info])
+        .invoke_handler(tauri::generate_handler![
+            get_runtime_info,
+            pick_library_folder,
+            scan_library_folders,
+            read_library_file
+        ])
         .setup(|app| {
             let state = app.state::<ManagedProcesses>();
             spawn_local_services(&state);

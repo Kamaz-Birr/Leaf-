@@ -73,9 +73,9 @@ export function DjVuPageCanvas({
   }, [activeGlobalSentenceIndex, autoScroll, playbackStatus]);
 
   return (
-    <div className="flex-1 overflow-auto bg-[#F7F7F8] p-4 sm:p-8 flex justify-center items-start">
+    <div className="flex-1 overflow-auto bg-[#EFEFF1] dark:bg-[#0F1115] p-4 sm:p-8 flex justify-center items-start">
       <div
-        className="relative bg-white border border-[#E5E7EB] shadow-[0_2px_12px_rgba(17,24,39,0.06)] rounded-xs shrink-0 mx-auto"
+        className="relative bg-white border border-[#E5E7EB] dark:border-[#272A32] shadow-[0_2px_12px_rgba(17,24,39,0.06)] rounded-xs shrink-0 mx-auto"
         style={{ width: `${displayWidth}px`, height: `${displayHeight}px` }}
       >
         <canvas
@@ -107,7 +107,7 @@ export function DjVuPageCanvas({
                 onClick={() => onSelectSentence(sentence.globalIndex)}
                 className={`absolute rounded-[2px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
                   isPlaying
-                    ? 'bg-[#FEF08A]/50 ring-1 ring-[#EAB308]/60'
+                    ? 'leaf-overlay-playing'
                     : isActive
                       ? 'bg-[#DBEAFE]/45 ring-1 ring-[#3B82F6]/50'
                       : 'hover:bg-[#2563EB]/10'

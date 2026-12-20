@@ -1,101 +1,71 @@
 import { Upload } from 'lucide-react';
-import type { ReaderViewMode } from '../types/pdf';
+import type { AppTab } from '../types/library';
 
 interface TopBarProps {
-  hasDocument: boolean;
-  supportsPageView?: boolean;
-  viewMode: ReaderViewMode;
-  onSelectViewMode: (mode: ReaderViewMode) => void;
-  onGoLibrary: () => void;
-  onOpenShortcuts: () => void;
+  activeTab: AppTab;
+  hasOpenBook: boolean;
+  onSelectTab: (tab: AppTab) => void;
   onTriggerUpload: () => void;
 }
 
+const NAV_ITEMS: Array<{ id: AppTab; label: string }> = [
+  { id: 'library', label: 'Library' },
+  { id: 'recent', label: 'Recent' },
+  { id: 'settings', label: 'Settings' },
+];
+
 export function TopBar({
-  hasDocument,
-  supportsPageView = true,
-  viewMode,
-  onSelectViewMode,
-  onGoLibrary,
-  onOpenShortcuts,
+  activeTab,
+  hasOpenBook,
+  onSelectTab,
   onTriggerUpload,
 }: TopBarProps) {
   return (
-    <header className="h-14 shrink-0 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 flex items-center justify-between gap-8">
-      {/* Zone 1: Single text element wordmark */}
+    <header className="h-14 shrink-0 bg-white dark:bg-[#17191E] border-b border-[#E5E7EB] dark:border-[#272A32] px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
+      {/* Zone 1: Brand wordmark */}
       <button
         type="button"
-        onClick={onGoLibrary}
-        className="text-lg font-bold tracking-tight text-[#111827] hover:text-[#2563EB] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded"
+        onClick={() => onSelectTab('library')}
+        className="text-lg font-bold tracking-tight text-[#111827] dark:text-[#F9FAFB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded"
       >
         Leaf
       </button>
 
-      {/* Zone 2: Concise single-line navigation links */}
+      {/* Zone 2: Single-line navigation tabs */}
       <nav
         aria-label="Primary"
-        className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4B5563]"
+        className="flex items-center gap-4 sm:gap-7 text-sm font-medium text-[#4B5563] dark:text-[#9CA3AF]"
       >
-        <button
-          type="button"
-          onClick={onGoLibrary}
-          className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded ${
-            !hasDocument ? 'text-[#111827] underline' : ''
-          }`}
-        >
-          Library
-        </button>
-        <button
-          type="button"
-          disabled={!hasDocument || !supportsPageView}
-          onClick={() => onSelectViewMode('pdf')}
-          title={
-            hasDocument && !supportsPageView
-              ? 'Page View is available for PDF and DjVu files'
-              : undefined
-          }
-          className={`whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded ${
-            !hasDocument || !supportsPageView
-              ? 'text-[#9CA3AF] cursor-not-allowed'
-              : viewMode === 'pdf'
-                ? 'text-[#2563EB] underline underline-offset-4'
-                : 'hover:text-[#111827] hover:underline underline-offset-4'
-          }`}
-        >
-          Page View
-        </button>
-        <button
-          type="button"
-          disabled={!hasDocument}
-          onClick={() => onSelectViewMode('transcript')}
-          className={`whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded ${
-            !hasDocument
-              ? 'text-[#9CA3AF] cursor-not-allowed'
-              : viewMode === 'transcript'
-                ? 'text-[#2563EB] underline underline-offset-4'
-                : 'hover:text-[#111827] hover:underline underline-offset-4'
-          }`}
-        >
-          Transcript
-        </button>
-        <button
-          type="button"
-          onClick={onOpenShortcuts}
-          className="whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded"
-        >
-          Shortcuts
-        </button>
+        {NAV_ITEMS.map((item) => {
+          const isCurrent = !hasOpenBook && activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
+              aria-current={isCurrent ? 'page' : undefined}
+              className={`relative whitespace-nowrap shrink-0 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded ${
+                isCurrent
+                  ? 'text-[#111827] dark:text-[#F9FAFB] font-semibold after:absolute after:left-0 after:right-0 after:-bottom-[15px] after:h-[2px] after:bg-[#2563EB] after:rounded-full'
+                  : 'hover:text-[#111827] dark:hover:text-[#F3F4F6]'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
       </nav>
 
-      {/* Zone 3: 1 primary action */}
+      {/* Zone 3: Primary action */}
       <div className="flex items-center shrink-0">
         <button
           type="button"
           onClick={onTriggerUpload}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#111827] hover:bg-[#1F2937] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+          className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-sm font-medium text-white bg-[#111827] dark:bg-[#2563EB] hover:bg-[#1F2937] dark:hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
         >
           <Upload className="w-4 h-4" aria-hidden="true" />
-          <span>Open File</span>
+          <span className="hidden sm:inline">Open File</span>
+          <span className="sm:hidden">Open</span>
         </button>
       </div>
     </header>

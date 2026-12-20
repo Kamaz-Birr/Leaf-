@@ -65,9 +65,9 @@ export function PdfPageCanvas({
   }, [activeGlobalSentenceIndex, autoScroll, playbackStatus, page.pageNumber]);
 
   return (
-    <div className="flex-1 overflow-auto bg-[#EFEFF1] px-3 sm:px-8 py-5 sm:py-6">
+    <div className="flex-1 overflow-auto bg-[#EFEFF1] dark:bg-[#0F1115] px-3 sm:px-8 py-5 sm:py-6">
       <div
-        className="relative mx-auto bg-white border border-[#D1D5DB] shadow-sm shrink-0"
+        className="relative mx-auto bg-white border border-[#D1D5DB] dark:border-[#272A32] shadow-sm shrink-0"
         style={{
           width: `${canvasSize.width}px`,
           height: `${canvasSize.height}px`,
@@ -121,7 +121,7 @@ export function PdfPageCanvas({
                   }}
                   className={`absolute pointer-events-auto rounded-[2px] transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
                     isPlaying
-                      ? 'bg-[#FACC15]/40 ring-1 ring-[#CA8A04]/45'
+                      ? 'leaf-overlay-playing'
                       : isActive
                         ? 'bg-[#2563EB]/16 ring-1 ring-[#2563EB]/35'
                         : 'hover:bg-[#2563EB]/10'

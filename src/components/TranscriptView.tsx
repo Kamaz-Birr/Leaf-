@@ -62,19 +62,19 @@ export function TranscriptView({
         onClick={() => onSelectSentence(sentence.globalIndex)}
         data-sentence-active={isActive ? 'true' : 'false'}
         className={`inline text-left rounded px-1 -mx-0.5 mr-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
-          isHeading ? 'font-semibold text-[#111827] text-xl leading-snug' : ''
+          isHeading ? 'font-semibold text-[#111827] dark:text-[#F9FAFB] text-[1.22em] leading-snug' : ''
         } ${
           isPlaying
-            ? 'bg-[#FEF08A]/65 text-[#111827]'
+            ? 'leaf-sentence-playing'
             : isActive
-              ? 'bg-[#EFF6FF] text-[#1E3A8A] ring-1 ring-[#BFDBFE]'
-              : 'hover:bg-[#F3F4F6]'
+              ? 'leaf-sentence-active'
+              : 'hover:bg-[#F3F4F6] dark:hover:bg-[#23262F]'
         }`}
       >
         {wordRange ? (
           <>
             <span>{sentence.text.slice(0, wordRange.start)}</span>
-            <mark className="bg-[#2563EB]/20 text-[#1E3A8A] font-semibold rounded px-0.5">
+            <mark className="leaf-word-mark font-semibold rounded px-0.5">
               {sentence.text.slice(wordRange.start, wordRange.end)}
             </mark>
             <span>{sentence.text.slice(wordRange.end)}</span>
@@ -87,7 +87,7 @@ export function TranscriptView({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#F7F7F8] px-4 sm:px-8 py-8">
+    <div className="flex-1 overflow-y-auto bg-[#F7F7F8] dark:bg-[#0F1115] px-4 sm:px-8 py-8">
       <div className="max-w-3xl mx-auto space-y-8">
         {pages.map((page) => (
           <section
@@ -96,12 +96,12 @@ export function TranscriptView({
               pageSectionRefs.current[page.pageNumber] = el;
             }}
             aria-labelledby={`transcript-page-${page.pageNumber}`}
-            className="bg-white border border-[#E5E7EB] rounded-xl p-6 sm:p-10 space-y-5"
+            className="bg-white dark:bg-[#17191E] border border-[#E5E7EB] dark:border-[#272A32] rounded-xl p-6 sm:p-10 space-y-5"
           >
-            <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#F3F4F6]">
+            <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#F3F4F6] dark:border-[#23262F]">
               <h2
                 id={`transcript-page-${page.pageNumber}`}
-                className="text-xs font-semibold text-[#6B7280] font-mono tabular-nums truncate"
+                className="text-xs font-semibold text-[#6B7280] dark:text-[#9CA3AF] font-mono tabular-nums truncate"
               >
                 {unitLabel} {page.pageNumber}
                 {page.chapterTitle ? ` · ${page.chapterTitle}` : ''} ·{' '}
@@ -111,7 +111,7 @@ export function TranscriptView({
               <button
                 type="button"
                 onClick={() => onReadPage(page.pageNumber)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2563EB] rounded px-2 py-1"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] dark:text-[#60A5FA] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2563EB] rounded px-2 py-1"
               >
                 <Play className="w-3 h-3" aria-hidden="true" />
                 <span>
@@ -121,13 +121,16 @@ export function TranscriptView({
             </div>
 
             {page.sentences.length === 0 ? (
-              <p className="text-sm text-[#6B7280] italic">
+              <p className="text-sm text-[#6B7280] dark:text-[#9CA3AF] italic">
                 No selectable or embedded text detected on this {unitLabel.toLowerCase()}.
               </p>
             ) : page.paragraphs && page.paragraphs.length > 0 ? (
               <div
-                className="text-[17px] leading-[1.8] text-[#1F2937] space-y-4"
-                style={{ fontFamily: 'var(--font-serif)' }}
+                className="leading-[1.8] text-[#1F2937] dark:text-[#E5E7EB] space-y-4"
+                style={{
+                  fontFamily: 'var(--font-serif)',
+                  fontSize: 'var(--leaf-reader-font-size, 17px)',
+                }}
               >
                 {page.paragraphs.map((block, bIdx) => {
                   const blockSentences = page.sentences.slice(
@@ -148,8 +151,11 @@ export function TranscriptView({
               </div>
             ) : (
               <div
-                className="text-[17px] leading-[1.8] text-[#1F2937] space-y-1"
-                style={{ fontFamily: 'var(--font-serif)' }}
+                className="leading-[1.8] text-[#1F2937] dark:text-[#E5E7EB] space-y-1"
+                style={{
+                  fontFamily: 'var(--font-serif)',
+                  fontSize: 'var(--leaf-reader-font-size, 17px)',
+                }}
               >
                 {page.sentences.map((sentence) => renderSentenceButton(sentence))}
               </div>

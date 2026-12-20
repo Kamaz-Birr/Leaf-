@@ -21,16 +21,51 @@ export interface LoadedDocumentResult {
   format: DocumentFormat;
   pdfProxy: PDFDocumentProxy | null;
   djvuDoc: DjVuDocument | null;
+  author?: string;
+  coverDataUrl?: string;
+}
+
+async function tryExtractEmbeddedCover(
+  loader: () => Promise<string | undefined> | string | undefined
+): Promise<string | undefined> {
+  try {
+    const raw = await loader();
+    if (!raw || typeof raw !== 'string') return undefined;
+    if (raw.startsWith('data:image/')) return raw;
+    if (raw.startsWith('blob:')) {
+      const res = await fetch(raw);
+      const blob = await res.blob();
+      return await new Promise<string | undefined>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve(typeof reader.result === 'string' ? reader.result : undefined);
+        reader.onerror = () => resolve(undefined);
+        reader.readAsDataURL(blob);
+      });
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function loadEpubDocument(
   file: File,
   meta: { id: string; title: string; fileName: string; fileSizeBytes: number }
-): Promise<LoadedPdfDocument> {
+): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   const { initEpubFile } = await import('@lingo-reader/epub-parser');
   const epub = await initEpubFile(file);
   try {
     const metadata = epub.getMetadata();
+    const author = Array.isArray(metadata?.creator)
+      ? metadata.creator
+          .map((c) => (typeof c === 'string' ? c : c?.contributor))
+          .filter(Boolean)
+          .join(', ')
+      : undefined;
+    const coverDataUrl = await tryExtractEmbeddedCover(() =>
+      (epub as unknown as { getCoverImage?: () => string | undefined }).getCoverImage?.()
+    );
     const spine = epub.getSpine();
     const chapters: Array<{ title?: string; blocks: StructuredBlock[] }> = [];
 
@@ -49,11 +84,15 @@ async function loadEpubDocument(
       );
     }
 
-    return buildEbookDocument(chapters, {
-      ...meta,
-      title: metadata?.title?.trim() || meta.title,
-      format: 'epub',
-    });
+    return {
+      document: buildEbookDocument(chapters, {
+        ...meta,
+        title: metadata?.title?.trim() || meta.title,
+        format: 'epub',
+      }),
+      author: author?.trim() || undefined,
+      coverDataUrl,
+    };
   } finally {
     epub.destroy();
   }
@@ -61,16 +100,21 @@ async function loadEpubDocument(
 
 async function extractMobiChapters(
   parser: {
-    getMetadata(): { title?: string };
+    getMetadata(): { title?: string; author?: string[] };
     getSpine(): Array<{ id: string }>;
     loadChapter(id: string): { html: string } | undefined;
+    getCoverImage?: () => string | undefined;
     destroy(): void;
   },
   meta: { id: string; title: string; fileName: string; fileSizeBytes: number },
   format: 'mobi' | 'azw' | 'azw3'
-): Promise<LoadedPdfDocument> {
+): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   try {
     const metadata = parser.getMetadata();
+    const author = Array.isArray(metadata?.author)
+      ? metadata.author.filter(Boolean).join(', ')
+      : undefined;
+    const coverDataUrl = await tryExtractEmbeddedCover(() => parser.getCoverImage?.());
     const spine = parser.getSpine();
     const chapters: Array<{ title?: string; blocks: StructuredBlock[] }> = [];
 
@@ -89,11 +133,15 @@ async function extractMobiChapters(
       );
     }
 
-    return buildEbookDocument(chapters, {
-      ...meta,
-      title: metadata?.title?.trim() || meta.title,
-      format,
-    });
+    return {
+      document: buildEbookDocument(chapters, {
+        ...meta,
+        title: metadata?.title?.trim() || meta.title,
+        format,
+      }),
+      author: author?.trim() || undefined,
+      coverDataUrl,
+    };
   } finally {
     parser.destroy();
   }
@@ -103,12 +151,14 @@ async function loadKindleDocument(
   file: File,
   format: 'mobi' | 'azw' | 'azw3',
   meta: { id: string; title: string; fileName: string; fileSizeBytes: number }
-): Promise<LoadedPdfDocument> {
+): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   const { initKf8File, initMobiFile } = await import('@lingo-reader/mobi-parser');
 
   // AZW3 is primarily KF8; MOBI/AZW are primarily PalmDOC/MOBI, with cross-fallback for dual-format books
   const tryKf8First = format === 'azw3';
-  const attempts: Array<() => Promise<LoadedPdfDocument>> = tryKf8First
+  const attempts: Array<
+    () => Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }>
+  > = tryKf8First
     ? [
         async () => extractMobiChapters(await initKf8File(file), meta, format),
         async () => extractMobiChapters(await initMobiFile(file), meta, format),
@@ -251,13 +301,13 @@ export async function loadAnyDocumentFile(
   }
 
   if (format === 'epub') {
-    const document = await loadEpubDocument(file, meta);
-    return { document, format: 'epub', pdfProxy: null, djvuDoc: null };
+    const { document, author, coverDataUrl } = await loadEpubDocument(file, meta);
+    return { document, format: 'epub', pdfProxy: null, djvuDoc: null, author, coverDataUrl };
   }
 
   if (format === 'mobi' || format === 'azw' || format === 'azw3') {
-    const document = await loadKindleDocument(file, format, meta);
-    return { document, format, pdfProxy: null, djvuDoc: null };
+    const { document, author, coverDataUrl } = await loadKindleDocument(file, format, meta);
+    return { document, format, pdfProxy: null, djvuDoc: null, author, coverDataUrl };
   }
 
   const buffer = await file.arrayBuffer();

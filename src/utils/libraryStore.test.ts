@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { LibraryBook } from '../types/library.ts';
+import {
+  cleanBookTitleForSearch,
+  countBooksByCategory,
+  filterLibraryBooks,
+  MAX_RECENT_BOOKS,
+  sanitizeImageUrl,
+  stripHtmlToPlainText,
+  upsertRecentBookId,
+} from './libraryStore.ts';
+
+function makeBook(overrides: Partial<LibraryBook> & Pick<LibraryBook, 'id' | 'title' | 'format'>): LibraryBook {
+  return {
+    fileName: `${overrides.title}.file`,
+    fileSizeBytes: 1024,
+    source: 'sample',
+    favourite: false,
+    markedAsRead: false,
+    hasStartedReading: false,
+    addedAt: 1,
+    ...overrides,
+  };
+}
+
+test('filterLibraryBooks groups AZW and AZW3 under azw and filters favourites', () => {
+  const books: LibraryBook[] = [
+    makeBook({ id: '1', title: 'Alpha Guide', format: 'pdf' }),
+    makeBook({ id: '2', title: 'Beta Novel', format: 'epub', favourite: true }),
+    makeBook({ id: '3', title: 'Gamma Story', format: 'azw' }),
+    makeBook({ id: '4', title: 'Delta Chronicle', format: 'azw3', favourite: true }),
+    makeBook({ id: '5', title: 'Epsilon Scan', format: 'djvu' }),
+    makeBook({ id: '6', title: 'Zeta Reader', format: 'mobi' }),
+  ];
+
+  assert.equal(filterLibraryBooks(books, 'all', '').length, 6);
+  assert.deepEqual(
+    filterLibraryBooks(books, 'azw', '').map((b) => b.id),
+    ['4', '3']
+  );
+  assert.deepEqual(
+    filterLibraryBooks(books, 'favourites', '').map((b) => b.id),
+    ['2', '4']
+  );
+  assert.deepEqual(
+    filterLibraryBooks(books, 'djvu', '').map((b) => b.id),
+    ['5']
+  );
+  assert.deepEqual(
+    filterLibraryBooks(books, 'all', 'delta').map((b) => b.id),
+    ['4']
+  );
+
+  const counts = countBooksByCategory(books);
+  assert.equal(counts.all, 6);
+  assert.equal(counts.pdf, 1);
+  assert.equal(counts.epub, 1);
+  assert.equal(counts.mobi, 1);
+  assert.equal(counts.azw, 2);
+  assert.equal(counts.djvu, 1);
+  assert.equal(counts.favourites, 2);
+});
+
+test('upsertRecentBookId moves reopened book to front and caps at 50', () => {
+  const seed = Array.from({ length: MAX_RECENT_BOOKS }, (_, i) => `b-${i}`);
+  const updated = upsertRecentBookId(seed, 'b-42');
+  assert.equal(updated.length, MAX_RECENT_BOOKS);
+  assert.equal(updated[0], 'b-42');
+  assert.equal(updated.filter((id) => id === 'b-42').length, 1);
+
+  const added = upsertRecentBookId(updated, 'brand-new');
+  assert.equal(added.length, MAX_RECENT_BOOKS);
+  assert.equal(added[0], 'brand-new');
+  assert.ok(!added.includes('b-49'));
+});
+
+test('sanitizeImageUrl rejects javascript: URLs and preserves https/data:image', () => {
+  assert.equal(sanitizeImageUrl('javascript:alert(1)'), undefined);
+  assert.equal(sanitizeImageUrl('data:text/html,<script>'), undefined);
+  assert.equal(
+    sanitizeImageUrl('https://covers.openlibrary.org/b/id/123-L.jpg'),
+    'https://covers.openlibrary.org/b/id/123-L.jpg'
+  );
+  assert.equal(
+    sanitizeImageUrl('data:image/jpeg;base64,abc123'),
+    'data:image/jpeg;base64,abc123'
+  );
+});
+
+test('stripHtmlToPlainText and cleanBookTitleForSearch normalize external metadata', () => {
+  assert.equal(
+    stripHtmlToPlainText('<p>Hello <b>world</b> &amp; friends.</p><p>Next line.</p>'),
+    'Hello world & friends.\n\nNext line.'
+  );
+  assert.equal(
+    cleanBookTitleForSearch('Dune_ Messiah - Frank Herbert (Chilton, 1965).epub'),
+    'Dune Messiah'
+  );
+});
+
+test('filterLibraryBooks matches individual authors, publisher, and year', () => {
+  const books: LibraryBook[] = [
+    makeBook({
+      id: '1',
+      title: 'Design: Everyday Things',
+      author: 'Don Norman, J. R. Smith-Jones',
+      authors: ['Don Norman', 'J. R. Smith-Jones'],
+      publisher: 'Basic Books',
+      year: '2013',
+      format: 'epub',
+    }),
+  ];
+
+  assert.equal(filterLibraryBooks(books, 'all', 'smith-jones').length, 1);
+  assert.equal(filterLibraryBooks(books, 'all', 'basic books').length, 1);
+  assert.equal(filterLibraryBooks(books, 'all', '2013').length, 1);
+  assert.equal(filterLibraryBooks(books, 'all', '1999').length, 0);
+});

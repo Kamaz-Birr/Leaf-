@@ -70,13 +70,13 @@ export function AudioDock({
   return (
     <footer
       aria-label="Read-aloud controls"
-      className="relative shrink-0 bg-white border-t border-[#E5E7EB]"
+      className="relative shrink-0 bg-white dark:bg-[#17191E] border-t border-[#E5E7EB] dark:border-[#272A32]"
     >
       {/* Error strip when narration service reports an issue */}
       {audioError && (
         <div
           role="alert"
-          className="px-4 sm:px-6 py-2 bg-[#FEF2F2] border-b border-[#FECACA] text-[#991B1B] text-xs flex items-center justify-between gap-3"
+          className="px-4 sm:px-6 py-2 bg-[#FEF2F2] dark:bg-[#3B1517] border-b border-[#FECACA] dark:border-[#7F1D1D] text-[#991B1B] dark:text-[#FCA5A5] text-xs flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function AudioDock({
             type="button"
             onClick={onDismissError}
             aria-label="Dismiss narration error"
-            className="p-1 text-[#991B1B] hover:text-[#7F1D1D] rounded focus-visible:outline-2 focus-visible:outline-[#991B1B] shrink-0"
+            className="p-1 text-[#991B1B] dark:text-[#FCA5A5] hover:text-[#7F1D1D] dark:hover:text-white rounded focus-visible:outline-2 focus-visible:outline-[#991B1B] shrink-0"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -94,7 +94,7 @@ export function AudioDock({
       )}
 
       {/* Progress hairline */}
-      <div className="h-0.5 w-full bg-[#F3F4F6]">
+      <div className="h-0.5 w-full bg-[#F3F4F6] dark:bg-[#23262F]">
         <div
           className="h-full bg-[#2563EB] transition-all duration-150"
           style={{ width: `${progressPercent}%` }}
@@ -106,12 +106,12 @@ export function AudioDock({
         <div className="hidden md:flex items-center gap-3 min-w-0 flex-1">
           <Volume2
             className={`w-4 h-4 shrink-0 ${
-              status === 'playing' ? 'text-[#2563EB]' : 'text-[#6B7280]'
+              status === 'playing' ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'text-[#6B7280] dark:text-[#9CA3AF]'
             }`}
             aria-hidden="true"
           />
           <div className="min-w-0">
-            <div className="text-xs font-mono text-[#111827] tabular-nums whitespace-nowrap">
+            <div className="text-xs font-mono text-[#111827] dark:text-[#F3F4F6] tabular-nums whitespace-nowrap">
               {totalSentences > 0
                 ? `Sentence ${activeIndex + 1} of ${totalSentences} · Page ${
                     activeSentence?.pageNumber ?? 1
@@ -119,7 +119,7 @@ export function AudioDock({
                 : 'No readable text found'}
             </div>
             {activeSentence && (
-              <p className="text-xs text-[#6B7280] truncate max-w-xs">
+              <p className="text-xs text-[#6B7280] dark:text-[#9CA3AF] truncate max-w-xs">
                 {activeSentence.text}
               </p>
             )}
@@ -133,7 +133,7 @@ export function AudioDock({
             disabled={isDisabled || activeIndex <= 0}
             onClick={onPrevSentence}
             aria-label="Previous sentence"
-            className="p-2 text-[#374151] hover:bg-[#F3F4F6] disabled:text-[#D1D5DB] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+            className="p-2 text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#23262F] disabled:text-[#D1D5DB] dark:disabled:text-[#4B5563] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <SkipBack className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -174,7 +174,7 @@ export function AudioDock({
             disabled={isDisabled || activeIndex >= totalSentences - 1}
             onClick={onNextSentence}
             aria-label="Next sentence"
-            className="p-2 text-[#374151] hover:bg-[#F3F4F6] disabled:text-[#D1D5DB] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+            className="p-2 text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#23262F] disabled:text-[#D1D5DB] dark:disabled:text-[#4B5563] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <SkipForward className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -184,7 +184,7 @@ export function AudioDock({
             disabled={isDisabled || status === 'idle'}
             onClick={onStop}
             aria-label="Stop reading"
-            className="p-2 text-[#4B5563] hover:text-[#111827] hover:bg-[#F3F4F6] disabled:text-[#D1D5DB] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+            className="p-2 text-[#4B5563] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-[#F9FAFB] hover:bg-[#F3F4F6] dark:hover:bg-[#23262F] disabled:text-[#D1D5DB] dark:disabled:text-[#4B5563] disabled:hover:bg-transparent rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB]"
           >
             <Square className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -201,7 +201,7 @@ export function AudioDock({
               aria-label="Reading speed"
               value={rate}
               onChange={(e) => onChangeRate(Number(e.target.value))}
-              className="text-xs font-mono bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg px-2 py-1.5 text-[#111827] tabular-nums focus:outline-none focus:border-[#2563EB]"
+              className="text-xs font-mono bg-[#F9FAFB] dark:bg-[#101217] border border-[#E5E7EB] dark:border-[#2F3340] rounded-lg px-2 py-1.5 text-[#111827] dark:text-[#F3F4F6] tabular-nums focus:outline-none focus:border-[#2563EB]"
             >
               {SPEED_OPTIONS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -220,7 +220,7 @@ export function AudioDock({
               aria-label="Reading voice"
               value={selectedVoiceURI}
               onChange={(e) => onChangeVoice(e.target.value)}
-              className="text-xs bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg px-2.5 py-1.5 text-[#111827] max-w-[220px] truncate focus:outline-none focus:border-[#2563EB]"
+              className="text-xs bg-[#F9FAFB] dark:bg-[#101217] border border-[#E5E7EB] dark:border-[#2F3340] rounded-lg px-2.5 py-1.5 text-[#111827] dark:text-[#F3F4F6] max-w-[220px] truncate focus:outline-none focus:border-[#2563EB]"
             >
               {orpheusVoices.length > 0 && (
                 <optgroup
@@ -262,8 +262,8 @@ export function AudioDock({
             aria-pressed={autoScroll}
             className={`hidden lg:inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
               autoScroll
-                ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
-                : 'bg-white border-[#E5E7EB] text-[#6B7280] hover:text-[#111827]'
+                ? 'bg-[#EFF6FF] dark:bg-[#1E3A8A]/35 border-[#BFDBFE] dark:border-[#3B82F6]/45 text-[#1D4ED8] dark:text-[#93C5FD]'
+                : 'bg-white dark:bg-transparent border-[#E5E7EB] dark:border-[#2F3340] text-[#6B7280] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-[#F3F4F6]'
             }`}
           >
             Auto-scroll
