@@ -176,9 +176,9 @@ function splitOversizedRange(
 }
 
 /**
- * Splits text into sentence character ranges [start, end), handling abbreviations,
- * decimals, attached footnote markers, missing spaces after punctuation in EPUBs,
- * and oversized paragraphs exceeding TTS API limits.
+ * Splits text into sentence character ranges [start, end) on full stops (periods) only,
+ * preserving abbreviations, decimals, ellipses, attached footnote markers, missing spaces
+ * after periods in EPUBs, and oversized passages exceeding TTS API limits.
  */
 export function splitSentenceRanges(
   text: string,
@@ -216,10 +216,9 @@ export function splitSentenceRanges(
       continue;
     }
 
-    if (ch === '.' || ch === '!' || ch === '?') {
+    if (ch === '.') {
       // Skip decimal numbers like 3.14
       if (
-        ch === '.' &&
         i > 0 &&
         i + 1 < len &&
         /\d/.test(text[i - 1]) &&
@@ -229,27 +228,25 @@ export function splitSentenceRanges(
       }
 
       // Skip ellipsis like ...
-      if (ch === '.' && (text[i + 1] === '.' || text[i - 1] === '.')) {
+      if (text[i + 1] === '.' || text[i - 1] === '.') {
         if (text[i + 1] === '.') continue;
       }
 
       // Check abbreviation before period
-      if (ch === '.') {
-        const prefixSlice = text.slice(Math.max(0, i - 12), i + 1).toLowerCase();
-        const wordMatch = prefixSlice.match(/([a-z.]+)$/);
-        const matchedWord = wordMatch?.[1];
-        if (matchedWord && ABBREVIATIONS.has(matchedWord)) {
-          // Only treat "no." as abbreviation when followed by a number (e.g. "No. 42").
-          if (matchedWord === 'no.') {
-            const afterDot = text.slice(i + 1, i + 8);
-            if (/^\s*\d/.test(afterDot)) continue;
-          } else {
-            continue;
-          }
+      const prefixSlice = text.slice(Math.max(0, i - 12), i + 1).toLowerCase();
+      const wordMatch = prefixSlice.match(/([a-z.]+)$/);
+      const matchedWord = wordMatch?.[1];
+      if (matchedWord && ABBREVIATIONS.has(matchedWord)) {
+        // Only treat "no." as abbreviation when followed by a number (e.g. "No. 42").
+        if (matchedWord === 'no.') {
+          const afterDot = text.slice(i + 1, i + 8);
+          if (/^\s*\d/.test(afterDot)) continue;
+        } else {
+          continue;
         }
       }
 
-      // Consume closing quotes / parentheses / brackets immediately after punctuation
+      // Consume closing quotes / parentheses / brackets immediately after period
       let endIdx = i + 1;
       let consumedClosing = false;
       while (endIdx < len && /["'”’)\]]/.test(text[endIdx])) {
@@ -257,7 +254,7 @@ export function splitSentenceRanges(
         endIdx++;
       }
 
-      // Check for attached footnote marker after punctuation (e.g. "king.1 Next" or "died.† The")
+      // Check for attached footnote marker after period (e.g. "king.1 Next" or "died.† The")
       let footnoteEnd = endIdx;
       const tail = text.slice(endIdx, endIdx + 12);
       const fnMatch = tail.match(/^(?:[†‡*¶]{1,2}|\d{1,3})(?=\s+[A-Z“‘"(]|\s*$)/);
@@ -268,12 +265,12 @@ export function splitSentenceRanges(
       const nextChar = text[footnoteEnd];
       let isBoundary = footnoteEnd >= len || /\s/.test(nextChar);
 
-      // Handle missing spaces after punctuation common in converted EPUBs (e.g. `ended."He` or `laughed.“Tell`)
+      // Handle missing spaces after periods common in converted EPUBs (e.g. `ended."He` or `laughed.“Tell`)
       if (!isBoundary && nextChar) {
         const startsNewSentence = /[A-Z“‘"(]/.test(nextChar);
-        if (startsNewSentence && (ch === '!' || ch === '?' || consumedClosing)) {
+        if (startsNewSentence && consumedClosing) {
           isBoundary = true;
-        } else if (ch === '.' && startsNewSentence) {
+        } else if (startsNewSentence) {
           const prevWord = text.slice(Math.max(0, i - 20), i).match(/([A-Za-z]+)$/)?.[1] ?? '';
           if (prevWord.length >= 2) {
             isBoundary = true;

@@ -12,18 +12,16 @@ import {
   splitSentenceRanges,
 } from './textSegmentation';
 
-test('splitSentenceRanges respects abbreviations and decimal numbers', () => {
+test('splitSentenceRanges splits on periods only while respecting abbreviations and decimals', () => {
   const input =
     'Dr. Vance measured 3.14 seconds of latency. Meanwhile, e.g. in Fig. 2, reading clarity improved! Does it pause? Yes.';
   const ranges = splitSentenceRanges(input);
-  assert.equal(ranges.length, 4);
+  assert.equal(ranges.length, 2);
   assert.equal(ranges[0].text, 'Dr. Vance measured 3.14 seconds of latency.');
   assert.equal(
     ranges[1].text,
-    'Meanwhile, e.g. in Fig. 2, reading clarity improved!'
+    'Meanwhile, e.g. in Fig. 2, reading clarity improved! Does it pause? Yes.'
   );
-  assert.equal(ranges[2].text, 'Does it pause?');
-  assert.equal(ranges[3].text, 'Yes.');
 });
 
 test('buildPageSentences orders items and merges line bounding boxes', () => {

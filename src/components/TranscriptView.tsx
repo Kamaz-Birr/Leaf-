@@ -25,7 +25,7 @@ interface SentenceButtonProps {
   isActive: boolean;
   isPlaying: boolean;
   wordRange: { start: number; end: number } | null;
-  activeRef?: React.RefObject<HTMLButtonElement | null>;
+  activeRef?: React.RefObject<HTMLSpanElement | null>;
   onSelectSentence: (globalIndex: number) => void;
 }
 
@@ -39,12 +39,19 @@ const SentenceButton = memo(function SentenceButton({
   onSelectSentence,
 }: SentenceButtonProps) {
   return (
-    <button
+    <span
       ref={isActive ? activeRef : undefined}
-      type="button"
+      role="button"
+      tabIndex={0}
       onClick={() => onSelectSentence(sentence.globalIndex)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectSentence(sentence.globalIndex);
+        }
+      }}
       data-sentence-active={isActive ? 'true' : 'false'}
-      className={`inline text-left rounded px-1 -mx-0.5 mr-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
+      className={`inline cursor-pointer rounded-sm box-decoration-clone px-0.5 py-px transition-colors focus-visible:outline-2 focus-visible:outline-[#2563EB] ${
         isHeading
           ? 'font-semibold text-[#111827] dark:text-[#F9FAFB] text-[1.22em] leading-snug'
           : ''
@@ -58,16 +65,16 @@ const SentenceButton = memo(function SentenceButton({
     >
       {wordRange ? (
         <>
-          <span>{sentence.text.slice(0, wordRange.start)}</span>
-          <mark className="leaf-word-mark font-semibold rounded px-0.5">
+          {sentence.text.slice(0, wordRange.start)}
+          <mark className="leaf-word-mark font-semibold rounded-sm px-0.5">
             {sentence.text.slice(wordRange.start, wordRange.end)}
           </mark>
-          <span>{sentence.text.slice(wordRange.end)}</span>
+          {sentence.text.slice(wordRange.end)}
         </>
       ) : (
         sentence.text
       )}
-    </button>
+    </span>
   );
 });
 
@@ -84,7 +91,7 @@ export function TranscriptView({
   onSelectPage,
 }: TranscriptViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeSentenceRef = useRef<HTMLButtonElement | null>(null);
+  const activeSentenceRef = useRef<HTMLSpanElement | null>(null);
   const prevPageRef = useRef<number>(currentPageNumber);
 
   // Render only the active chapter/page so long EPUBs stay smooth instead of mounting 10,000+ buttons.
@@ -168,55 +175,59 @@ export function TranscriptView({
                   block.endIndexInPage
                 );
                 return (
-                  <div
+                  <p
                     key={`${activePage.pageNumber}-block-${bIdx}`}
                     className={block.isHeading ? 'pt-2 pb-0.5' : undefined}
                   >
-                    {blockSentences.map((sentence) => {
+                    {blockSentences.map((sentence, sIdx) => {
                       const isActive = sentence.globalIndex === activeGlobalSentenceIndex;
                       const isPlaying = isActive && playbackStatus === 'playing';
                       return (
-                        <SentenceButton
-                          key={sentence.id}
-                          sentence={sentence}
-                          isHeading={Boolean(block.isHeading)}
-                          isActive={isActive}
-                          isPlaying={isPlaying}
-                          wordRange={isPlaying ? activeWordRange : null}
-                          activeRef={activeSentenceRef}
-                          onSelectSentence={onSelectSentence}
-                        />
+                        <span key={sentence.id}>
+                          <SentenceButton
+                            sentence={sentence}
+                            isHeading={Boolean(block.isHeading)}
+                            isActive={isActive}
+                            isPlaying={isPlaying}
+                            wordRange={isPlaying ? activeWordRange : null}
+                            activeRef={activeSentenceRef}
+                            onSelectSentence={onSelectSentence}
+                          />
+                          {sIdx < blockSentences.length - 1 ? ' ' : null}
+                        </span>
                       );
                     })}
-                  </div>
+                  </p>
                 );
               })}
             </div>
           ) : (
-            <div
-              className="leading-[1.8] text-[#1F2937] dark:text-[#E5E7EB] space-y-1"
+            <p
+              className="leading-[1.8] text-[#1F2937] dark:text-[#E5E7EB]"
               style={{
                 fontFamily: 'var(--font-serif)',
                 fontSize: 'var(--leaf-reader-font-size, 17px)',
               }}
             >
-              {activePage.sentences.map((sentence) => {
+              {activePage.sentences.map((sentence, sIdx) => {
                 const isActive = sentence.globalIndex === activeGlobalSentenceIndex;
                 const isPlaying = isActive && playbackStatus === 'playing';
                 return (
-                  <SentenceButton
-                    key={sentence.id}
-                    sentence={sentence}
-                    isHeading={false}
-                    isActive={isActive}
-                    isPlaying={isPlaying}
-                    wordRange={isPlaying ? activeWordRange : null}
-                    activeRef={activeSentenceRef}
-                    onSelectSentence={onSelectSentence}
-                  />
+                  <span key={sentence.id}>
+                    <SentenceButton
+                      sentence={sentence}
+                      isHeading={false}
+                      isActive={isActive}
+                      isPlaying={isPlaying}
+                      wordRange={isPlaying ? activeWordRange : null}
+                      activeRef={activeSentenceRef}
+                      onSelectSentence={onSelectSentence}
+                    />
+                    {sIdx < activePage.sentences.length - 1 ? ' ' : null}
+                  </span>
                 );
               })}
-            </div>
+            </p>
           )}
         </section>
 
