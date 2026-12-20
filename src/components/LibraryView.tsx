@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -9,6 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import type { LibraryBook, LibraryCategory } from '../types/library';
+import {
+  GRID_COLUMN_GAP_PX,
+  GRID_ROW_GAP_PX,
+  computeVirtualizedGridWindow,
+} from '../utils/libraryGridMath';
 import { BookTile } from './BookTile';
 import { LibrarySidebar } from './LibrarySidebar';
 
@@ -67,6 +72,78 @@ export function LibraryView({
 }: LibraryViewProps) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(1120);
+  const [viewportHeight, setViewportHeight] = useState<number>(800);
+  const [scrollTop, setScrollTop] = useState<number>(0);
+
+  useEffect(() => {
+    const scrollEl = scrollContainerRef.current;
+    const gridEl = gridContainerRef.current;
+    if (!scrollEl) return;
+
+    const measure = () => {
+      setViewportHeight(scrollEl.clientHeight || 800);
+      if (gridEl && gridEl.clientWidth > 0) {
+        setContainerWidth(gridEl.clientWidth);
+      } else {
+        setContainerWidth(Math.max(280, scrollEl.clientWidth - 64));
+      }
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(scrollEl);
+    if (gridEl) observer.observe(gridEl);
+    return () => observer.disconnect();
+  }, [books.length > 0]);
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    setScrollTop(0);
+  }, [selectedCategory, searchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const gridWindow = useMemo(
+    () =>
+      computeVirtualizedGridWindow({
+        itemCount: books.length,
+        containerWidth,
+        viewportHeight,
+        scrollTop,
+      }),
+    [books.length, containerWidth, viewportHeight, scrollTop]
+  );
+
+  const visibleBooks = useMemo(
+    () => books.slice(gridWindow.startIndex, gridWindow.endIndex),
+    [books, gridWindow.startIndex, gridWindow.endIndex]
+  );
+
+  const handleScroll = () => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (scrollContainerRef.current) {
+        setScrollTop(scrollContainerRef.current.scrollTop);
+      }
+    });
+  };
 
   return (
     <div
@@ -102,7 +179,11 @@ export function LibraryView({
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
-      <main className="flex-1 overflow-y-auto bg-[#F7F7F8] dark:bg-[#0F1115] px-5 sm:px-8 py-7">
+      <main
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto bg-[#F7F7F8] dark:bg-[#0F1115] px-5 sm:px-8 py-7"
+      >
         <div className="max-w-7xl mx-auto space-y-6">
           {/* Header row */}
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -209,16 +290,38 @@ export function LibraryView({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-5 gap-y-8">
-              {books.map((book) => (
-                <BookTile
-                  key={book.id}
-                  book={book}
-                  onOpenDetails={onOpenDetails}
-                  onRead={onRead}
-                  onStartOver={onStartOver}
-                />
-              ))}
+            <div
+              ref={gridContainerRef}
+              data-testid="virtual-book-grid"
+              data-total-books={books.length}
+              style={{
+                height: `${gridWindow.totalHeight}px`,
+                position: 'relative',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  transform: `translateY(${gridWindow.offsetTop}px)`,
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${gridWindow.columns}, minmax(0, 1fr))`,
+                  columnGap: `${GRID_COLUMN_GAP_PX}px`,
+                  rowGap: `${GRID_ROW_GAP_PX}px`,
+                }}
+              >
+                {visibleBooks.map((book) => (
+                  <BookTile
+                    key={book.id}
+                    book={book}
+                    onOpenDetails={onOpenDetails}
+                    onRead={onRead}
+                    onStartOver={onStartOver}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </div>

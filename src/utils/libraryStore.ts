@@ -164,21 +164,24 @@ export function filterLibraryBooks(
   query: string
 ): LibraryBook[] {
   const normalized = query.trim().toLowerCase();
-  return books
-    .filter((book) => formatMatchesCategory(book, category))
-    .filter((book) => {
-      if (!normalized) return true;
-      return (
+  const matched: LibraryBook[] = [];
+  for (let i = 0; i < books.length; i++) {
+    const book = books[i];
+    if (!formatMatchesCategory(book, category)) continue;
+    if (normalized) {
+      const hit =
         book.title.toLowerCase().includes(normalized) ||
-        (book.author ?? '').toLowerCase().includes(normalized) ||
-        (book.authors ?? []).some((a) => a.toLowerCase().includes(normalized)) ||
-        (book.publisher ?? '').toLowerCase().includes(normalized) ||
-        (book.year ?? '').toLowerCase().includes(normalized) ||
+        (book.author ? book.author.toLowerCase().includes(normalized) : false) ||
+        (book.authors ? book.authors.some((a) => a.toLowerCase().includes(normalized)) : false) ||
+        (book.publisher ? book.publisher.toLowerCase().includes(normalized) : false) ||
+        (book.year ? book.year.toLowerCase().includes(normalized) : false) ||
         book.fileName.toLowerCase().includes(normalized) ||
-        book.format.toLowerCase().includes(normalized)
-      );
-    })
-    .sort((a, b) => a.title.localeCompare(b.title));
+        book.format.toLowerCase().includes(normalized);
+      if (!hit) continue;
+    }
+    matched.push(book);
+  }
+  return matched.sort((a, b) => a.title.localeCompare(b.title));
 }
 
 export function countBooksByCategory(
@@ -383,13 +386,22 @@ export function saveLibraryBooks(books: LibraryBook[]): void {
   if (typeof window === 'undefined') return;
   try {
     // Never persist huge base64 data URLs inside localStorage; those belong in IndexedDB.
-    const compact = books.map((book) => {
-      if (book.coverUrl && book.coverUrl.startsWith('data:') && book.coverUrl.length > 4000) {
-        return { ...book, coverUrl: undefined, hasStoredCover: true };
+    let needsCompact = false;
+    for (let i = 0; i < books.length; i++) {
+      const c = books[i].coverUrl;
+      if (c && c.startsWith('data:') && c.length > 4000) {
+        needsCompact = true;
+        break;
       }
-      return book;
-    });
-    window.localStorage.setItem(BOOKS_STORAGE_KEY, JSON.stringify(compact));
+    }
+    const payload = needsCompact
+      ? books.map((book) =>
+          book.coverUrl && book.coverUrl.startsWith('data:') && book.coverUrl.length > 4000
+            ? { ...book, coverUrl: undefined, hasStoredCover: true }
+            : book
+        )
+      : books;
+    window.localStorage.setItem(BOOKS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota errors
   }
@@ -441,9 +453,12 @@ const STORE_COVERS = 'covers';
 const STORE_FILES = 'files';
 const STORE_HANDLES = 'dirHandles';
 
+let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
+
 function openLeafDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve) => {
     try {
       const req = indexedDB.open(IDB_NAME, IDB_VERSION);
       req.onupgradeneeded = () => {
@@ -458,12 +473,27 @@ function openLeafDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_HANDLES);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          cachedDbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        cachedDbPromise = null;
+        resolve(null);
+      };
     } catch {
+      cachedDbPromise = null;
       resolve(null);
     }
   });
+  return cachedDbPromise;
 }
 
 async function idbPut<T>(storeName: string, key: string, value: T): Promise<void> {
@@ -538,17 +568,82 @@ async function idbGetAllEntries<T>(
   });
 }
 
-export const saveStoredCover = (bookId: string, dataUrl: string) =>
-  idbPut(STORE_COVERS, bookId, dataUrl);
+const MAX_COVER_MEMORY_ENTRIES = 320;
+const coverMemoryCache = new Map<string, string>();
+const coverInFlight = new Map<string, Promise<string | null>>();
+
+export function getCachedCoverSync(bookId: string): string | undefined {
+  const hit = coverMemoryCache.get(bookId);
+  if (!hit) return undefined;
+  coverMemoryCache.delete(bookId);
+  coverMemoryCache.set(bookId, hit);
+  return hit;
+}
+
+export function setCoverInCache(bookId: string, dataUrl: string): void {
+  if (coverMemoryCache.has(bookId)) {
+    coverMemoryCache.delete(bookId);
+  }
+  coverMemoryCache.set(bookId, dataUrl);
+  if (coverMemoryCache.size > MAX_COVER_MEMORY_ENTRIES) {
+    const oldest = coverMemoryCache.keys().next().value;
+    if (oldest) coverMemoryCache.delete(oldest);
+  }
+}
+
+export function evictCoverFromCache(bookId: string): void {
+  coverMemoryCache.delete(bookId);
+}
+
+export async function loadStoredCoverCached(bookId: string): Promise<string | null> {
+  const cached = getCachedCoverSync(bookId);
+  if (cached) return cached;
+  const existing = coverInFlight.get(bookId);
+  if (existing) return existing;
+  const promise = idbGet<string>(STORE_COVERS, bookId)
+    .then((value) => {
+      if (value) setCoverInCache(bookId, value);
+      return value;
+    })
+    .finally(() => {
+      coverInFlight.delete(bookId);
+    });
+  coverInFlight.set(bookId, promise);
+  return promise;
+}
+
+export const saveStoredCover = (bookId: string, dataUrl: string) => {
+  setCoverInCache(bookId, dataUrl);
+  return idbPut(STORE_COVERS, bookId, dataUrl);
+};
 
 export const getStoredCover = (bookId: string) =>
   idbGet<string>(STORE_COVERS, bookId);
 
-export const deleteStoredCover = (bookId: string) =>
-  idbDelete(STORE_COVERS, bookId);
+export const deleteStoredCover = (bookId: string) => {
+  evictCoverFromCache(bookId);
+  return idbDelete(STORE_COVERS, bookId);
+};
 
 export const loadAllStoredCovers = () =>
   idbGetAllEntries<string>(STORE_COVERS);
+
+export async function getStoredCoverKeySet(): Promise<Set<string>> {
+  const db = await openLeafDb();
+  if (!db) return new Set();
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_COVERS, 'readonly');
+      const req = tx.objectStore(STORE_COVERS).getAllKeys();
+      req.onsuccess = () => {
+        resolve(new Set((req.result as IDBValidKey[]).map(String)));
+      };
+      req.onerror = () => resolve(new Set());
+    } catch {
+      resolve(new Set());
+    }
+  });
+}
 
 export const saveStoredFile = (bookId: string, file: Blob) =>
   idbPut(STORE_FILES, bookId, file);

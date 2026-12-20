@@ -20,7 +20,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const MAX_TEXT_LENGTH = 2000;
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 240;
 
 function resolveOrpheusBaseUrl(): string {
   const fallback = 'http://127.0.0.1:8005';

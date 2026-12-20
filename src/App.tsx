@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type DjVuDocument from 'djvujs-dist/library/src/DjVuDocument.js';
 import { AudioDock } from './components/AudioDock';
@@ -45,8 +45,8 @@ import {
   deleteStoredDirHandle,
   filterLibraryBooks,
   getHighlightPreset,
+  getStoredCoverKeySet,
   getStoredFile,
-  loadAllStoredCovers,
   loadAllStoredDirHandles,
   loadLibraryBooks,
   loadRecentBookIds,
@@ -211,7 +211,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       saveLibraryBooks(books);
-    }, 600);
+    }, 1200);
     return () => {
       window.clearTimeout(timer);
     };
@@ -232,29 +232,30 @@ export default function App() {
     saveRecentBookIds(recentIds);
   }, [recentIds]);
 
-  // Hydrate saved cover images from IndexedDB on launch
+  // Verify stored cover keys on launch without loading megabytes of base64 images into React state.
+  // BookCover fetches each visible tile's cover lazily from IndexedDB via a bounded LRU cache.
   useEffect(() => {
     isMountedRef.current = true;
     let cancelled = false;
-    void loadAllStoredCovers()
-      .then((entries) => {
+    void getStoredCoverKeySet()
+      .then((storedKeys) => {
         if (cancelled) return;
-        const byId = new Map(entries.map((e) => [e.key, e.value]));
-        setBooks((prev) =>
-          prev.map((book) => {
-            const stored = byId.get(book.id);
-            if (stored) {
-              return book.coverUrl === stored && book.hasStoredCover
-                ? book
-                : { ...book, coverUrl: stored, hasStoredCover: true };
+        setBooks((prev) => {
+          let changed = false;
+          const next = prev.map((book) => {
+            const exists = storedKeys.has(book.id);
+            if (exists && !book.hasStoredCover) {
+              changed = true;
+              return { ...book, hasStoredCover: true };
             }
-            // Clear stale flag if IndexedDB cover is gone so auto-extraction can recover it.
-            if (book.hasStoredCover && !book.coverUrl) {
+            if (!exists && book.hasStoredCover && !book.coverUrl) {
+              changed = true;
               return { ...book, hasStoredCover: false };
             }
             return book;
-          })
-        );
+          });
+          return changed ? next : prev;
+        });
       })
       .finally(() => {
         if (!cancelled) setCoversHydrated(true);
@@ -300,18 +301,17 @@ export default function App() {
     if (!pickNextCandidate()) return;
 
     isExtractingCoversRef.current = true;
-    const pendingUpdates = new Map<string, string>();
+    const pendingCoverIds = new Set<string>();
     const flushUpdates = () => {
-      if (pendingUpdates.size === 0 || !isMountedRef.current) return;
-      const batch = new Map(pendingUpdates);
-      pendingUpdates.clear();
+      if (pendingCoverIds.size === 0 || !isMountedRef.current) return;
+      const batch = new Set(pendingCoverIds);
+      pendingCoverIds.clear();
       setBooks((prev) => {
         let changed = false;
         const next = prev.map((b) => {
-          const cover = batch.get(b.id);
-          if (cover && !b.coverUrl && !b.hasStoredCover) {
+          if (batch.has(b.id) && !b.hasStoredCover) {
             changed = true;
-            return { ...b, coverUrl: cover, hasStoredCover: true };
+            return { ...b, hasStoredCover: true };
           }
           return b;
         });
@@ -353,8 +353,8 @@ export default function App() {
             if (!coverDataUrl || !isMountedRef.current) continue;
 
             await saveStoredCover(next.id, coverDataUrl);
-            pendingUpdates.set(next.id, coverDataUrl);
-            if (pendingUpdates.size >= 4) {
+            pendingCoverIds.add(next.id);
+            if (pendingCoverIds.size >= 6) {
               flushUpdates();
             }
           } catch {
@@ -518,18 +518,45 @@ export default function App() {
     []
   );
 
-  // Import browser File objects into library + IndexedDB
+  // Import browser File objects into library + IndexedDB in responsive batches
   const importBrowserFiles = useCallback(
     async (items: Array<{ file: File; folderName?: string }>) => {
-      const additions: LibraryBook[] = [];
+      const existingIds = new Set(booksRef.current.map((b) => b.id));
+      let pendingBatch: LibraryBook[] = [];
+      let flushThreshold = 24;
+
+      const flushBatch = () => {
+        if (pendingBatch.length === 0) return;
+        const chunk = pendingBatch;
+        pendingBatch = [];
+        flushThreshold = 40;
+        setBooks((prev) => {
+          const byId = new Map(prev.map((b) => [b.id, b]));
+          let added = false;
+          for (const book of chunk) {
+            if (!byId.has(book.id)) {
+              byId.set(book.id, book);
+              added = true;
+            }
+          }
+          if (!added) return prev;
+          const next = Array.from(byId.values());
+          booksRef.current = next;
+          return next;
+        });
+      };
+
       for (const { file, folderName } of items) {
         const extMatch = file.name.match(/\.(pdf|epub|mobi|azw3?|djvu?)$/i);
         const format = extMatch ? normalizeScannedFormat(extMatch[1]) : null;
         if (!format) continue;
         const id = buildBookIdFromFile(file.name, file.size);
+        if (existingIds.has(id)) continue;
+        existingIds.add(id);
+
         await saveStoredFile(id, file);
         const parsed = parseBookFilename(file.name);
-        additions.push({
+        pendingBatch.push({
           id,
           title: parsed.title,
           author: parsed.author,
@@ -546,16 +573,13 @@ export default function App() {
           hasStartedReading: false,
           addedAt: Date.now(),
         });
+
+        if (pendingBatch.length >= flushThreshold) {
+          flushBatch();
+          await yieldForBackgroundWork(0);
+        }
       }
-      if (additions.length > 0) {
-        setBooks((prev) => {
-          const byId = new Map(prev.map((b) => [b.id, b]));
-          for (const book of additions) {
-            if (!byId.has(book.id)) byId.set(book.id, book);
-          }
-          return Array.from(byId.values());
-        });
-      }
+      flushBatch();
     },
     []
   );
@@ -1053,9 +1077,10 @@ export default function App() {
     []
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const filteredBooks = useMemo(
-    () => filterLibraryBooks(books, selectedCategory, searchQuery),
-    [books, selectedCategory, searchQuery]
+    () => filterLibraryBooks(books, selectedCategory, deferredSearchQuery),
+    [books, selectedCategory, deferredSearchQuery]
   );
 
   const categoryCounts = useMemo(() => countBooksByCategory(books), [books]);

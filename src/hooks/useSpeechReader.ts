@@ -16,6 +16,12 @@ import {
   normalizeOrpheusHealth,
 } from '../utils/runtime';
 import {
+  DEFAULT_PREBUFFER_AHEAD,
+  buildProtectedClipKeys,
+  getPrefetchConcurrency,
+  planPrebufferIndices,
+} from '../utils/prefetchPlanner';
+import {
   estimateSentenceDurationMs,
   findWordRangeAtChar,
 } from '../utils/textSegmentation';
@@ -43,7 +49,7 @@ interface UseSpeechReaderOptions {
   onPause?: () => void;
 }
 
-const MAX_CLIENT_AUDIO_CACHE = 80;
+const MAX_CLIENT_AUDIO_CACHE = 120;
 const DEVICE_VOICE_PREFIX = 'device::';
 
 export function useSpeechReader({
@@ -122,9 +128,12 @@ export function useSpeechReader({
   onPauseRef.current = onPause;
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const standbyAudioRef = useRef<HTMLAudioElement | null>(null);
+  const standbyClipKeyRef = useRef<string | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const inFlightRef = useRef<Map<string, Promise<string>>>(new Map());
   const loadedClipKeyRef = useRef<string | null>(null);
+  const prefetchRunIdRef = useRef<number>(0);
 
   const rafRef = useRef<number | null>(null);
   const lastWordKeyRef = useRef<string>('');
@@ -227,6 +236,7 @@ export function useSpeechReader({
   const cancelSpeechEngine = useCallback(
     (resetAudioPosition = true) => {
       clearTimers();
+      prefetchRunIdRef.current += 1;
       stopHtmlAudio(resetAudioPosition);
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
@@ -250,13 +260,22 @@ export function useSpeechReader({
     }
     cache.set(key, objectUrl);
     if (cache.size > MAX_CLIENT_AUDIO_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey) {
-        const oldUrl = cache.get(oldestKey);
-        if (oldUrl && loadedClipKeyRef.current !== oldestKey) {
+      const protectedKeys = buildProtectedClipKeys(
+        sentencesRef.current,
+        activeIndexRef.current,
+        voiceURIRef.current,
+        DEFAULT_PREBUFFER_AHEAD
+      );
+      if (loadedClipKeyRef.current) protectedKeys.add(loadedClipKeyRef.current);
+      if (standbyClipKeyRef.current) protectedKeys.add(standbyClipKeyRef.current);
+      for (const candidateKey of cache.keys()) {
+        if (cache.size <= MAX_CLIENT_AUDIO_CACHE) break;
+        if (protectedKeys.has(candidateKey)) continue;
+        const oldUrl = cache.get(candidateKey);
+        if (oldUrl) {
           URL.revokeObjectURL(oldUrl);
         }
-        cache.delete(oldestKey);
+        cache.delete(candidateKey);
       }
     }
   }, []);
@@ -398,16 +417,93 @@ export function useSpeechReader({
     [stopRafSync]
   );
 
+  const primeStandbyAudio = useCallback((clipKey: string, objectUrl: string) => {
+    if (typeof Audio === 'undefined') return;
+    if (!standbyAudioRef.current) {
+      const el = new Audio();
+      el.preload = 'auto';
+      standbyAudioRef.current = el;
+    }
+    const standby = standbyAudioRef.current;
+    if (standbyClipKeyRef.current === clipKey && standby.src === objectUrl) {
+      return;
+    }
+    standby.pause();
+    standby.onended = null;
+    standby.onerror = null;
+    standby.src = objectUrl;
+    standby.preload = 'auto';
+    standby.playbackRate = rateRef.current;
+    standby.preservesPitch = true;
+    standby.currentTime = 0;
+    standbyClipKeyRef.current = clipKey;
+    try {
+      standby.load();
+    } catch {
+      // Browser handles preload automatically
+    }
+  }, []);
+
   const prefetchAhead = useCallback(
     (currentIndex: number, voiceId: string) => {
       const list = sentencesRef.current;
-      const nextSentence = list[currentIndex + 1];
-      if (!nextSentence) return;
-      void fetchNeuralClipUrl(nextSentence.text, voiceId).catch(() => {
-        // Ignore silent background prefetch errors
+      const upcoming = planPrebufferIndices(
+        currentIndex,
+        list.length,
+        DEFAULT_PREBUFFER_AHEAD
+      );
+      if (upcoming.length === 0) return;
+
+      const runId = ++prefetchRunIdRef.current;
+      const nextIdx = upcoming[0];
+      const nextSentence = list[nextIdx];
+      const nextClipKey = `${voiceId}::${nextSentence.text}`;
+      const cachedNext = audioCacheRef.current.get(nextClipKey);
+      if (cachedNext) {
+        primeStandbyAudio(nextClipKey, cachedNext);
+      }
+
+      const queue = upcoming.filter((idx) => {
+        const key = `${voiceId}::${list[idx].text}`;
+        return !audioCacheRef.current.has(key);
       });
+      if (queue.length === 0) return;
+
+      const concurrency = getPrefetchConcurrency(isOrpheusVoiceId(voiceId));
+      let cursor = 0;
+
+      const runWorker = async () => {
+        while (
+          cursor < queue.length &&
+          prefetchRunIdRef.current === runId &&
+          voiceURIRef.current === voiceId &&
+          statusRef.current === 'playing'
+        ) {
+          const targetIdx = queue[cursor++];
+          const sentence = list[targetIdx];
+          if (!sentence) continue;
+          const clipKey = `${voiceId}::${sentence.text}`;
+          try {
+            const url = await fetchNeuralClipUrl(sentence.text, voiceId);
+            if (
+              prefetchRunIdRef.current === runId &&
+              targetIdx === nextIdx &&
+              statusRef.current === 'playing'
+            ) {
+              primeStandbyAudio(clipKey, url);
+            }
+          } catch {
+            // Ignore silent background prefetch errors; active playback will retry if needed.
+          }
+        }
+      };
+
+      const workerCount = Math.min(concurrency, queue.length);
+      for (let i = 0; i < workerCount; i++) {
+        void runWorker();
+      }
     },
-    [fetchNeuralClipUrl]
+    [fetchNeuralClipUrl, primeStandbyAudio]
   );
 
   const speakWithDeviceVoice = useCallback(
@@ -596,7 +692,9 @@ export function useSpeechReader({
 
       setAudioError(null);
       setActiveIndex(index);
+      activeIndexRef.current = index;
       setActiveWordRange(null);
+      statusRef.current = 'playing';
       setStatus('playing');
       onSentenceChangeRef.current?.(sentence);
 
@@ -622,7 +720,75 @@ export function useSpeechReader({
       }
 
       const isAlreadyCached = audioCacheRef.current.has(clipKey);
-      setIsBuffering(!isAlreadyCached);
+      const isStandbyReady = standbyClipKeyRef.current === clipKey && standbyAudioRef.current !== null;
+      setIsBuffering(!isAlreadyCached && !isStandbyReady);
+
+      // For cloud voices, start warming the next sentences immediately in parallel with sentence N.
+      if (!isOrpheusVoiceId(currentVoiceURI)) {
+        prefetchAhead(index, currentVoiceURI);
+      }
+
+      const playWithElement = (audio: HTMLAudioElement, objectUrl: string, reusedStandby: boolean) => {
+        if (sessionTokenRef.current !== token || statusRef.current !== 'playing') {
+          return;
+        }
+        if (!reusedStandby || audio.src !== objectUrl) {
+          audio.src = objectUrl;
+        }
+        audio.playbackRate = rateRef.current;
+        audio.preservesPitch = true;
+        loadedClipKeyRef.current = clipKey;
+
+        audio.onended = () => {
+          if (sessionTokenRef.current !== token || statusRef.current !== 'playing') {
+            return;
+          }
+          advanceToNext();
+        };
+
+        audio.onerror = () => {
+          if (sessionTokenRef.current !== token) return;
+          stopRafSync();
+          setIsBuffering(false);
+          setStatus('idle');
+          setAudioError('Unable to play the generated narration clip.');
+        };
+
+        void audio
+          .play()
+          .then(() => {
+            if (sessionTokenRef.current !== token) return;
+            setIsBuffering(false);
+            startHtmlAudioWordLoop(audio, sentence.text, token);
+            prefetchAhead(index, currentVoiceURI);
+          })
+          .catch((err) => {
+            if (sessionTokenRef.current !== token) return;
+            stopRafSync();
+            setIsBuffering(false);
+            setStatus('idle');
+            setActiveWordRange(null);
+            setAudioError(
+              formatApiErrorMessage(err, 'Could not play narration audio.')
+            );
+          });
+      };
+
+      // Instant gapless swap when the next sentence is already pre-decoded in the standby element.
+      if (isStandbyReady && standbyAudioRef.current) {
+        const cachedUrl = audioCacheRef.current.get(clipKey) ?? standbyAudioRef.current.src;
+        const previousActive = audioElRef.current;
+        audioElRef.current = standbyAudioRef.current;
+        standbyAudioRef.current = previousActive;
+        standbyClipKeyRef.current = null;
+        if (standbyAudioRef.current) {
+          standbyAudioRef.current.pause();
+          standbyAudioRef.current.onended = null;
+          standbyAudioRef.current.onerror = null;
+        }
+        playWithElement(audioElRef.current, cachedUrl, true);
+        return;
+      }
 
       void fetchNeuralClipUrl(sentence.text, currentVoiceURI)
         .then((objectUrl) => {
@@ -632,35 +798,10 @@ export function useSpeechReader({
 
           if (!audioElRef.current) {
             audioElRef.current = new Audio();
+            audioElRef.current.preload = 'auto';
           }
 
-          const audio = audioElRef.current;
-          audio.src = objectUrl;
-          audio.playbackRate = rateRef.current;
-          audio.preservesPitch = true;
-          loadedClipKeyRef.current = clipKey;
-
-          audio.onended = () => {
-            if (sessionTokenRef.current !== token || statusRef.current !== 'playing') {
-              return;
-            }
-            advanceToNext();
-          };
-
-          audio.onerror = () => {
-            if (sessionTokenRef.current !== token) return;
-            stopRafSync();
-            setIsBuffering(false);
-            setStatus('idle');
-            setAudioError('Unable to play the generated narration clip.');
-          };
-
-          return audio.play().then(() => {
-            if (sessionTokenRef.current !== token) return;
-            setIsBuffering(false);
-            startHtmlAudioWordLoop(audio, sentence.text, token);
-            prefetchAhead(index, currentVoiceURI);
-          });
+          playWithElement(audioElRef.current, objectUrl, false);
         })
         .catch((err) => {
           if (sessionTokenRef.current !== token) return;
@@ -707,6 +848,7 @@ export function useSpeechReader({
         // ignore
       }
     }
+    statusRef.current = 'paused';
     setStatus('paused');
     onPauseRef.current?.();
   }, [clearTimers]);
@@ -715,6 +857,7 @@ export function useSpeechReader({
     sessionTokenRef.current += 1;
     cancelSpeechEngine(true);
     setIsBuffering(false);
+    statusRef.current = 'idle';
     setStatus('idle');
     setActiveWordRange(null);
   }, [cancelSpeechEngine]);
@@ -801,7 +944,15 @@ export function useSpeechReader({
     const cacheAtMount = audioCacheRef.current;
     return () => {
       sessionTokenRef.current += 1;
+      prefetchRunIdRef.current += 1;
       cancelSpeechEngine(true);
+      if (standbyAudioRef.current) {
+        standbyAudioRef.current.pause();
+        standbyAudioRef.current.onended = null;
+        standbyAudioRef.current.onerror = null;
+        standbyAudioRef.current = null;
+        standbyClipKeyRef.current = null;
+      }
       for (const url of cacheAtMount.values()) {
         URL.revokeObjectURL(url);
       }

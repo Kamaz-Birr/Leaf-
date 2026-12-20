@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { LibraryBook } from '../types/library';
 import { formatDisplayLabel } from '../utils/ebookHtml';
-import { sanitizeImageUrl } from '../utils/libraryStore';
+import {
+  getCachedCoverSync,
+  loadStoredCoverCached,
+  sanitizeImageUrl,
+} from '../utils/libraryStore';
 
 const COVER_PALETTES = [
   'from-[#1E293B] via-[#283548] to-[#0F172A] text-[#F8FAFC]',
@@ -23,19 +27,48 @@ function hashTitleToPalette(title: string): string {
 }
 
 interface BookCoverProps {
-  book: Pick<LibraryBook, 'title' | 'author' | 'format' | 'coverUrl'>;
+  book: Pick<LibraryBook, 'title' | 'author' | 'format' | 'coverUrl'> & {
+    id?: string;
+    hasStoredCover?: boolean;
+  };
   className?: string;
   compact?: boolean;
 }
 
 export function BookCover({ book, className = '', compact = false }: BookCoverProps) {
-  const safeUrl = sanitizeImageUrl(book.coverUrl);
+  const inlineSafeUrl = sanitizeImageUrl(book.coverUrl);
+  const needsLazyLoad = Boolean(!inlineSafeUrl && book.hasStoredCover && book.id);
+  const [lazyUrl, setLazyUrl] = useState<string | undefined>(() =>
+    needsLazyLoad && book.id ? getCachedCoverSync(book.id) : undefined
+  );
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
-  }, [safeUrl]);
+  }, [inlineSafeUrl, lazyUrl]);
 
+  useEffect(() => {
+    if (!needsLazyLoad || !book.id) {
+      setLazyUrl(undefined);
+      return;
+    }
+    const syncHit = getCachedCoverSync(book.id);
+    if (syncHit) {
+      setLazyUrl(syncHit);
+      return;
+    }
+    let cancelled = false;
+    void loadStoredCoverCached(book.id).then((loaded) => {
+      if (!cancelled) {
+        setLazyUrl(sanitizeImageUrl(loaded));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsLazyLoad, book.id]);
+
+  const safeUrl = inlineSafeUrl ?? lazyUrl;
   const palette = hashTitleToPalette(book.title);
   const formatLabel = formatDisplayLabel(book.format);
 
