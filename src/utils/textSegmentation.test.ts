@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_TTS_SEGMENT_CHARS,
   buildPageSentences,
   countWords,
   estimateSentenceDurationMs,
@@ -132,4 +133,32 @@ test('word count and duration helpers compute stable values', () => {
       estimateSentenceDurationMs('One two three four.', 1.0)
   );
   assert.equal(formatDurationCompact(125), '2:05');
+});
+
+test('splitSentenceRanges handles EPUB footnotes, missing spaces, and ambiguous no.', () => {
+  const input =
+    'The vizier said no. He sat beside Night No. 21 in silence.12 The morning broke."Tell me more," whispered the king.Then dawn arrived.';
+  const ranges = splitSentenceRanges(input);
+  assert.deepEqual(
+    ranges.map((r) => r.text),
+    [
+      'The vizier said no.',
+      'He sat beside Night No. 21 in silence.12',
+      'The morning broke."',
+      'Tell me more," whispered the king.',
+      'Then dawn arrived.',
+    ]
+  );
+});
+
+test('splitSentenceRanges splits oversized run-on sentences cleanly below TTS limits', () => {
+  const clause =
+    'and the merchant journeyed across the quiet desert toward the harbour of glass and cedar; ';
+  const huge = clause.repeat(40).trim();
+  assert.ok(huge.length > 3000);
+  const ranges = splitSentenceRanges(huge);
+  assert.ok(ranges.length >= 3);
+  for (const r of ranges) {
+    assert.ok(r.text.length > 0 && r.text.length <= MAX_TTS_SEGMENT_CHARS);
+  }
 });

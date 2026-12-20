@@ -12,6 +12,7 @@ import {
   findEditorialVoice,
   findOrpheusVoice,
 } from './src/config/voices.ts';
+import { formatApiErrorMessage } from './src/utils/runtime.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -263,8 +264,8 @@ async function startServer() {
       if (!upstream.ok) {
         let message = 'Local Orpheus server returned an error.';
         try {
-          const errJson = (await upstream.json()) as { detail?: string; error?: string };
-          message = errJson.detail || errJson.error || message;
+          const errJson = await upstream.json();
+          message = formatApiErrorMessage(errJson, message);
         } catch {
           // Keep default message
         }

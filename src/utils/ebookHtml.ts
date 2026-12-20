@@ -5,7 +5,11 @@ import type {
   ParagraphBlock,
   SentenceSegment,
 } from '../types/pdf.ts';
-import { countWords, splitSentenceRanges } from './textSegmentation.ts';
+import {
+  MAX_TTS_SEGMENT_CHARS,
+  countWords,
+  splitSentenceRanges,
+} from './textSegmentation.ts';
 
 export interface StructuredBlock {
   text: string;
@@ -146,7 +150,11 @@ const BLOCK_TAGS = new Set([
 ]);
 
 function normalizeWhitespace(value: string): string {
-  return value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  return value
+    .replace(/[\u200b\ufeff]/g, '')
+    .replace(/[\u00a0]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function decodeBasicEntities(input: string): string {
@@ -189,13 +197,30 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
 
     const collectText = (node: Node): string => {
       if (node.nodeType === 3) {
-        return node.textContent ?? '';
+        return (node.textContent ?? '').replace(/[\u2028\u2029]/g, '\n');
       }
       if (node.nodeType !== 1) return '';
       const el = node as Element;
       const tag = el.tagName.toLowerCase();
       if (SKIP_TAGS.has(tag)) return '';
       if (tag === 'br') return '\n';
+      if (tag === 'td' || tag === 'th') {
+        let cell = '';
+        for (const child of Array.from(el.childNodes)) {
+          cell += collectText(child);
+        }
+        return `${cell} `;
+      }
+      // Drop pure inline footnote marker superscripts so they don't glue onto periods.
+      if (tag === 'sup') {
+        const supText = (el.textContent ?? '').trim();
+        if (/^[\[\]()\d*†‡¶,\s-]+$/.test(supText) && /\d|[*†‡¶]/.test(supText)) {
+          const parentTag = el.parentElement?.tagName.toLowerCase();
+          if (parentTag === 'a' || el.querySelector('a')) {
+            return ' ';
+          }
+        }
+      }
       let acc = '';
       for (const child of Array.from(el.childNodes)) {
         acc += collectText(child);
@@ -208,9 +233,14 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
       if (SKIP_TAGS.has(tag)) return;
 
       if (HEADING_TAGS.has(tag)) {
-        const text = normalizeWhitespace(collectText(el));
-        if (text) {
-          blocks.push({ text, isHeading: true });
+        const raw = collectText(el);
+        const lines = raw
+          .split(/\n+/)
+          .map((line) => normalizeWhitespace(line))
+          .filter(Boolean);
+        for (const text of lines) {
+          // Some converted EPUBs accidentally wrap full paragraphs/chapters inside h1-h6.
+          blocks.push({ text, isHeading: text.length <= 160 && lines.length === 1 });
         }
         return;
       }
@@ -278,7 +308,10 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
     for (const part of inner.split(/\n+/)) {
       const clean = normalizeWhitespace(part);
       if (clean) {
-        blocks.push({ text: clean, isHeading: HEADING_TAGS.has(tag) });
+        blocks.push({
+          text: clean,
+          isHeading: HEADING_TAGS.has(tag) && clean.length <= 160,
+        });
       }
     }
   }
@@ -319,9 +352,10 @@ export function buildEbookDocument(
 
     for (const block of validBlocks) {
       const clean = block.text.trim();
-      const ranges = block.isHeading
-        ? [{ start: 0, end: clean.length }]
-        : splitSentenceRanges(clean);
+      const ranges =
+        block.isHeading && clean.length <= MAX_TTS_SEGMENT_CHARS
+          ? [{ start: 0, end: clean.length }]
+          : splitSentenceRanges(clean);
       const startIndexInPage = sentences.length;
 
       for (const range of ranges) {

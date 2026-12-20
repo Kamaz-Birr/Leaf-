@@ -114,15 +114,89 @@ export function mergeLineBoxes(boxes: NormalizedBox[]): NormalizedBox[] {
   return merged;
 }
 
+/** Maximum characters allowed in a single sentence segment (safely below 2000-char TTS API limits). */
+export const MAX_TTS_SEGMENT_CHARS = 1200;
+
+function splitOversizedRange(
+  text: string,
+  rangeStart: number,
+  rangeEnd: number,
+  maxChars: number
+): Array<{ start: number; end: number; text: string }> {
+  const result: Array<{ start: number; end: number; text: string }> = [];
+  let cursor = rangeStart;
+
+  while (cursor < rangeEnd && /\s/.test(text[cursor])) cursor++;
+
+  while (cursor < rangeEnd) {
+    if (rangeEnd - cursor <= maxChars) {
+      const trimmed = text.slice(cursor, rangeEnd).trim();
+      if (trimmed.length > 0) {
+        result.push({ start: cursor, end: rangeEnd, text: trimmed });
+      }
+      break;
+    }
+
+    const windowEnd = cursor + maxChars;
+    const minBreak = cursor + Math.floor(maxChars * 0.45);
+    const slice = text.slice(cursor, windowEnd);
+
+    // Prefer clause delimiters (semicolon, colon, em/en dash), then commas, then whitespace.
+    let splitOffset = -1;
+    const patterns = [
+      /[;:\u2014\u2013]\s+/g,
+      /,\s+/g,
+      /\s+/g,
+    ];
+    for (const re of patterns) {
+      let best = -1;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(slice)) !== null) {
+        const candidateEnd = match.index + match[0].trimEnd().length;
+        if (cursor + candidateEnd >= minBreak) {
+          best = candidateEnd;
+        }
+      }
+      if (best !== -1) {
+        splitOffset = best;
+        break;
+      }
+    }
+
+    const cutAt = splitOffset !== -1 ? cursor + splitOffset : windowEnd;
+    const trimmed = text.slice(cursor, cutAt).trim();
+    if (trimmed.length > 0) {
+      result.push({ start: cursor, end: cutAt, text: trimmed });
+    }
+    cursor = cutAt;
+    while (cursor < rangeEnd && /\s/.test(text[cursor])) cursor++;
+  }
+
+  return result;
+}
+
 /**
- * Splits text into sentence character ranges [start, end), handling abbreviations and decimals.
+ * Splits text into sentence character ranges [start, end), handling abbreviations,
+ * decimals, attached footnote markers, missing spaces after punctuation in EPUBs,
+ * and oversized paragraphs exceeding TTS API limits.
  */
 export function splitSentenceRanges(
-  text: string
+  text: string,
+  maxChars = MAX_TTS_SEGMENT_CHARS
 ): Array<{ start: number; end: number; text: string }> {
   const ranges: Array<{ start: number; end: number; text: string }> = [];
   const len = text.length;
   let sentenceStart = 0;
+
+  const pushRange = (start: number, end: number) => {
+    const trimmed = text.slice(start, end).trim();
+    if (trimmed.length === 0) return;
+    if (trimmed.length > maxChars) {
+      ranges.push(...splitOversizedRange(text, start, end, maxChars));
+    } else {
+      ranges.push({ start, end, text: trimmed });
+    }
+  };
 
   while (sentenceStart < len && /\s/.test(text[sentenceStart])) {
     sentenceStart++;
@@ -133,10 +207,7 @@ export function splitSentenceRanges(
 
     // Hard paragraph break (double newline)
     if (ch === '\n' && text[i + 1] === '\n') {
-      const raw = text.slice(sentenceStart, i).trim();
-      if (raw.length > 0) {
-        ranges.push({ start: sentenceStart, end: i, text: raw });
-      }
+      pushRange(sentenceStart, i);
       i++;
       while (i + 1 < len && /\s/.test(text[i + 1])) {
         i++;
@@ -166,31 +237,53 @@ export function splitSentenceRanges(
       if (ch === '.') {
         const prefixSlice = text.slice(Math.max(0, i - 12), i + 1).toLowerCase();
         const wordMatch = prefixSlice.match(/([a-z.]+)$/);
-        if (wordMatch && ABBREVIATIONS.has(wordMatch[1])) {
-          continue;
+        const matchedWord = wordMatch?.[1];
+        if (matchedWord && ABBREVIATIONS.has(matchedWord)) {
+          // Only treat "no." as abbreviation when followed by a number (e.g. "No. 42").
+          if (matchedWord === 'no.') {
+            const afterDot = text.slice(i + 1, i + 8);
+            if (/^\s*\d/.test(afterDot)) continue;
+          } else {
+            continue;
+          }
         }
       }
 
-      // Consume closing quotes / parentheses immediately after punctuation
+      // Consume closing quotes / parentheses / brackets immediately after punctuation
       let endIdx = i + 1;
+      let consumedClosing = false;
       while (endIdx < len && /["'”’)\]]/.test(text[endIdx])) {
+        consumedClosing = true;
         endIdx++;
       }
 
-      const nextChar = text[endIdx];
-      const isBoundary =
-        endIdx >= len || /\s/.test(nextChar);
+      // Check for attached footnote marker after punctuation (e.g. "king.1 Next" or "died.† The")
+      let footnoteEnd = endIdx;
+      const tail = text.slice(endIdx, endIdx + 12);
+      const fnMatch = tail.match(/^(?:[†‡*¶]{1,2}|\d{1,3})(?=\s+[A-Z“‘"(]|\s*$)/);
+      if (fnMatch) {
+        footnoteEnd = endIdx + fnMatch[0].length;
+      }
+
+      const nextChar = text[footnoteEnd];
+      let isBoundary = footnoteEnd >= len || /\s/.test(nextChar);
+
+      // Handle missing spaces after punctuation common in converted EPUBs (e.g. `ended."He` or `laughed.“Tell`)
+      if (!isBoundary && nextChar) {
+        const startsNewSentence = /[A-Z“‘"(]/.test(nextChar);
+        if (startsNewSentence && (ch === '!' || ch === '?' || consumedClosing)) {
+          isBoundary = true;
+        } else if (ch === '.' && startsNewSentence) {
+          const prevWord = text.slice(Math.max(0, i - 20), i).match(/([A-Za-z]+)$/)?.[1] ?? '';
+          if (prevWord.length >= 2) {
+            isBoundary = true;
+          }
+        }
+      }
 
       if (isBoundary) {
-        const trimmed = text.slice(sentenceStart, endIdx).trim();
-        if (trimmed.length > 0) {
-          ranges.push({
-            start: sentenceStart,
-            end: endIdx,
-            text: trimmed,
-          });
-        }
-        let nextStart = endIdx;
+        pushRange(sentenceStart, footnoteEnd);
+        let nextStart = footnoteEnd;
         while (nextStart < len && /\s/.test(text[nextStart])) {
           nextStart++;
         }
@@ -201,14 +294,7 @@ export function splitSentenceRanges(
   }
 
   if (sentenceStart < len) {
-    const trailing = text.slice(sentenceStart).trim();
-    if (trailing.length > 0) {
-      ranges.push({
-        start: sentenceStart,
-        end: len,
-        text: trailing,
-      });
-    }
+    pushRange(sentenceStart, len);
   }
 
   return ranges;

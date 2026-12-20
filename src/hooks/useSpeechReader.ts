@@ -10,6 +10,7 @@ import {
 import type { PlaybackStatus, SentenceSegment } from '../types/pdf';
 import { findWordRangeAtProgress } from '../utils/audioSync';
 import {
+  formatApiErrorMessage,
   getOrpheusHealthUrl,
   getOrpheusTtsRequest,
   normalizeOrpheusHealth,
@@ -295,13 +296,8 @@ export function useSpeechReader({
         if (!response.ok) {
           let message = 'Could not generate narration audio.';
           try {
-            const payload = (await response.json()) as {
-              error?: string;
-              detail?: string;
-            };
-            if (payload?.error || payload?.detail) {
-              message = payload.error || payload.detail || message;
-            }
+            const payload = await response.json();
+            message = formatApiErrorMessage(payload, message);
           } catch {
             // Keep default message
           }
@@ -667,10 +663,10 @@ export function useSpeechReader({
           setIsBuffering(false);
           setStatus('idle');
           setActiveWordRange(null);
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'Could not generate narration audio.';
+          const msg = formatApiErrorMessage(
+            err,
+            'Could not generate narration audio.'
+          );
           setAudioError(msg);
         });
     },

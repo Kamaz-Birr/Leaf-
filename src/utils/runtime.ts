@@ -75,3 +75,48 @@ export function normalizeOrpheusHealth(
     backend: typeof raw.backend === 'string' ? raw.backend : undefined,
   };
 }
+
+/**
+ * Extracts a human-readable message from API error payloads (including FastAPI
+ * 422 validation error arrays) so the UI never displays "[object Object]".
+ */
+export function formatApiErrorMessage(payload: unknown, fallback: string): string {
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    return trimmed && trimmed !== '[object Object]' ? trimmed : fallback;
+  }
+  if (payload instanceof Error) {
+    const trimmed = payload.message.trim();
+    return trimmed && trimmed !== '[object Object]' ? trimmed : fallback;
+  }
+  if (Array.isArray(payload)) {
+    const parts = payload
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const obj = item as { msg?: unknown; message?: unknown; error?: unknown };
+          if (typeof obj.msg === 'string' && obj.msg.trim()) return obj.msg.trim();
+          if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+          if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join('; ') : fallback;
+  }
+  if (payload && typeof payload === 'object') {
+    const obj = payload as { error?: unknown; detail?: unknown; message?: unknown };
+    if (obj.error !== undefined) {
+      const msg = formatApiErrorMessage(obj.error, '');
+      if (msg) return msg;
+    }
+    if (obj.detail !== undefined) {
+      const msg = formatApiErrorMessage(obj.detail, '');
+      if (msg) return msg;
+    }
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      return obj.message.trim();
+    }
+  }
+  return fallback;
+}

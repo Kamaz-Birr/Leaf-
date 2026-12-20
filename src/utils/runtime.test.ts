@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  formatApiErrorMessage,
   getOrpheusHealthUrl,
   getOrpheusTtsRequest,
   normalizeOrpheusHealth,
@@ -63,4 +64,23 @@ test('normalizeOrpheusHealth accepts both Express and FastAPI shapes', () => {
     vramGb: null,
     backend: undefined,
   });
+});
+
+test('formatApiErrorMessage turns FastAPI 422 arrays into readable text instead of [object Object]', () => {
+  const fastApi422 = {
+    detail: [
+      {
+        type: 'string_too_long',
+        loc: ['body', 'text'],
+        msg: 'String should have at most 2000 characters',
+      },
+    ],
+  };
+  assert.equal(
+    formatApiErrorMessage(fastApi422, 'Fallback error'),
+    'String should have at most 2000 characters'
+  );
+  assert.equal(formatApiErrorMessage({ error: 'Offline' }, 'Fallback'), 'Offline');
+  assert.equal(formatApiErrorMessage({ detail: '[object Object]' }, 'Fallback'), 'Fallback');
+  assert.equal(formatApiErrorMessage({}, 'Fallback'), 'Fallback');
 });

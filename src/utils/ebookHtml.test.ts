@@ -91,3 +91,32 @@ test('buildEbookDocument numbers chapters, paragraphs, and global sentences accu
   assert.equal(isFixedLayoutFormat('epub'), false);
   assert.equal(isFixedLayoutFormat('azw3'), false);
 });
+
+test('buildEbookDocument splits oversized heading blocks instead of creating one huge sentence', () => {
+  const longBody =
+    'When night fell the storyteller began her tale. '.repeat(60).trim();
+  const doc = buildEbookDocument(
+    [
+      {
+        title: 'Nights 21 to 40',
+        blocks: [
+          { text: 'Nights 21 to 40', isHeading: true },
+          { text: longBody, isHeading: true },
+        ],
+      },
+    ],
+    {
+      id: 'ebook-long-heading',
+      title: 'Tales',
+      fileName: 'tales.epub',
+      fileSizeBytes: 5000,
+      format: 'epub',
+    }
+  );
+  assert.equal(doc.numPages, 1);
+  assert.ok(doc.pages[0].sentences.length > 10);
+  assert.equal(doc.pages[0].sentences[0].text, 'Nights 21 to 40');
+  for (const s of doc.pages[0].sentences) {
+    assert.ok(s.text.length <= 1200);
+  }
+});
