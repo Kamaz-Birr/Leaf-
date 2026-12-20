@@ -52,7 +52,8 @@ async function tryExtractEmbeddedCover(
 
 async function loadEpubDocument(
   file: File,
-  meta: { id: string; title: string; fileName: string; fileSizeBytes: number }
+  meta: { id: string; title: string; fileName: string; fileSizeBytes: number },
+  skipCover = false
 ): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   const { initEpubFile } = await import('@lingo-reader/epub-parser');
   // Absolute virtual dir avoids path-browserify calling process.cwd() on relative "./images".
@@ -65,7 +66,7 @@ async function loadEpubDocument(
           .filter(Boolean)
           .join(', ')
       : undefined;
-    const coverDataUrl = await extractEpubCoverDataUrl(file);
+    const coverDataUrl = skipCover ? undefined : await extractEpubCoverDataUrl(file);
     const spine = epub.getSpine();
     const chapters: Array<{ title?: string; blocks: StructuredBlock[] }> = [];
 
@@ -107,14 +108,17 @@ async function extractMobiChapters(
     destroy(): void;
   },
   meta: { id: string; title: string; fileName: string; fileSizeBytes: number },
-  format: 'mobi' | 'azw' | 'azw3'
+  format: 'mobi' | 'azw' | 'azw3',
+  skipCover = false
 ): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   try {
     const metadata = parser.getMetadata();
     const author = Array.isArray(metadata?.author)
       ? metadata.author.filter(Boolean).join(', ')
       : undefined;
-    const coverDataUrl = await tryExtractEmbeddedCover(() => parser.getCoverImage?.());
+    const coverDataUrl = skipCover
+      ? undefined
+      : await tryExtractEmbeddedCover(() => parser.getCoverImage?.());
     const spine = parser.getSpine();
     const chapters: Array<{ title?: string; blocks: StructuredBlock[] }> = [];
 
@@ -150,7 +154,8 @@ async function extractMobiChapters(
 async function loadKindleDocument(
   file: File,
   format: 'mobi' | 'azw' | 'azw3',
-  meta: { id: string; title: string; fileName: string; fileSizeBytes: number }
+  meta: { id: string; title: string; fileName: string; fileSizeBytes: number },
+  skipCover = false
 ): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   const { initKf8File, initMobiFile } = await import('@lingo-reader/mobi-parser');
 
@@ -160,12 +165,12 @@ async function loadKindleDocument(
     () => Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }>
   > = tryKf8First
     ? [
-        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format),
-        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format),
+        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format, skipCover),
+        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format, skipCover),
       ]
     : [
-        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format),
-        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format),
+        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format, skipCover),
+        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format, skipCover),
       ];
 
   let lastErr: unknown;
@@ -270,7 +275,8 @@ async function loadDjVuDocument(
 }
 
 export async function loadAnyDocumentFile(
-  file: File
+  file: File,
+  options?: { skipCover?: boolean }
 ): Promise<LoadedDocumentResult> {
   const headerBuf = await file.slice(0, 128).arrayBuffer();
   const header = new Uint8Array(headerBuf);
@@ -301,12 +307,21 @@ export async function loadAnyDocumentFile(
   }
 
   if (format === 'epub') {
-    const { document, author, coverDataUrl } = await loadEpubDocument(file, meta);
+    const { document, author, coverDataUrl } = await loadEpubDocument(
+      file,
+      meta,
+      Boolean(options?.skipCover)
+    );
     return { document, format: 'epub', pdfProxy: null, djvuDoc: null, author, coverDataUrl };
   }
 
   if (format === 'mobi' || format === 'azw' || format === 'azw3') {
-    const { document, author, coverDataUrl } = await loadKindleDocument(file, format, meta);
+    const { document, author, coverDataUrl } = await loadKindleDocument(
+      file,
+      format,
+      meta,
+      Boolean(options?.skipCover)
+    );
     return { document, format, pdfProxy: null, djvuDoc: null, author, coverDataUrl };
   }
 

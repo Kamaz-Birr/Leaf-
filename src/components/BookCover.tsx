@@ -47,6 +47,7 @@ export function BookCover({ book, className = '', compact = false }: BookCoverPr
           alt={`Cover for ${book.title}`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />

@@ -17,8 +17,25 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   avif: 'image/avif',
 };
 
-const MAX_AUTO_PDF_BYTES = 50 * 1024 * 1024;
-const MAX_AUTO_EBOOK_BYTES = 100 * 1024 * 1024;
+const MAX_AUTO_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_AUTO_EBOOK_BYTES = 50 * 1024 * 1024;
+
+export function yieldForBackgroundWork(delayMs = 120): Promise<void> {
+  return new Promise((resolve) => {
+    const ric = (
+      globalThis as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    setTimeout(() => {
+      if (typeof ric === 'function') {
+        ric(() => resolve(), { timeout: 250 });
+      } else {
+        resolve();
+      }
+    }, delayMs);
+  });
+}
 
 export function getDirectoryPath(archivePath: string): string {
   const normalized = archivePath.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -248,14 +265,44 @@ async function blobToDataUrl(blob: Blob): Promise<string | undefined> {
 
 async function resizeImageBlobToJpegDataUrl(
   blob: Blob,
-  maxWidth = 420,
-  quality = 0.84
+  maxWidth = 320,
+  quality = 0.78
 ): Promise<string | undefined> {
+  if (typeof document === 'undefined') {
+    return blobToDataUrl(blob);
+  }
+
+  // Prefer off-main-thread decoding via createImageBitmap when supported.
+  if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const w = bitmap.width;
+        const h = bitmap.height;
+        if (!w || !h) return blobToDataUrl(blob);
+        const scale = w > maxWidth ? maxWidth / w : 1;
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return blobToDataUrl(blob);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+        return canvas.toDataURL('image/jpeg', quality);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // Fall through to HTMLImageElement decoder
+    }
+  }
+
   const rawDataUrl = await blobToDataUrl(blob);
   if (!rawDataUrl || !rawDataUrl.startsWith('data:image/')) return undefined;
-  if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    return rawDataUrl;
-  }
+  if (typeof Image === 'undefined') return rawDataUrl;
 
   return new Promise((resolve) => {
     const img = new Image();
@@ -422,16 +469,14 @@ export async function extractPdfCoverDataUrl(
     const { ensurePdfWorker } = await import('./pdfEngine');
     ensurePdfWorker();
 
+    // file.arrayBuffer() already returns a fresh owned buffer safe to transfer to the PDF worker.
     const buffer = await file.arrayBuffer();
-    const copy = new Uint8Array(buffer.byteLength);
-    copy.set(new Uint8Array(buffer));
-
-    loadingTask = pdfjsLib.getDocument({ data: copy });
+    loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
     proxy = await loadingTask.promise;
     const page = await proxy.getPage(1);
 
     const baseViewport = page.getViewport({ scale: 1 });
-    const targetWidth = 360;
+    const targetWidth = 280;
     const scale = Math.max(0.2, Math.min(2, targetWidth / Math.max(1, baseViewport.width)));
     const viewport = page.getViewport({ scale });
 
@@ -450,7 +495,7 @@ export async function extractPdfCoverDataUrl(
       canvas,
     }).promise;
 
-    return canvas.toDataURL('image/jpeg', 0.82);
+    return canvas.toDataURL('image/jpeg', 0.78);
   } catch {
     return undefined;
   } finally {

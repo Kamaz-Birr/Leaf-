@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Check, Play, RotateCcw, Star } from 'lucide-react';
 import type { LibraryBook } from '../types/library';
 import { formatDisplayLabel } from '../utils/ebookHtml';
@@ -10,7 +11,7 @@ interface BookTileProps {
   onStartOver: (book: LibraryBook) => void;
 }
 
-export function BookTile({
+export const BookTile = memo(function BookTile({
   book,
   onOpenDetails,
   onRead,
@@ -29,7 +30,7 @@ export function BookTile({
     <article
       data-book-id={book.id}
       data-marked-read={book.markedAsRead ? 'true' : 'false'}
-      className={`group flex flex-col transition-opacity duration-200 ${
+      className={`group flex flex-col transition-opacity duration-200 [content-visibility:auto] [contain-intrinsic-size:auto_340px] ${
         book.markedAsRead ? 'opacity-55' : 'opacity-100'
       }`}
     >
@@ -54,7 +55,7 @@ export function BookTile({
           {book.favourite && (
             <span
               aria-label="Favourite"
-              className="w-6 h-6 rounded-full bg-black/55 backdrop-blur-xs flex items-center justify-center text-[#FACC15]"
+              className="w-6 h-6 rounded-full bg-black/70 flex items-center justify-center text-[#FACC15]"
             >
               <Star className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
             </span>
@@ -62,7 +63,7 @@ export function BookTile({
           {book.markedAsRead && (
             <span
               aria-label="Marked as read"
-              className="w-6 h-6 rounded-full bg-black/65 backdrop-blur-xs flex items-center justify-center text-white"
+              className="w-6 h-6 rounded-full bg-black/75 flex items-center justify-center text-white"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
@@ -146,4 +147,4 @@ export function BookTile({
       </button>
     </article>
   );
-}
+});

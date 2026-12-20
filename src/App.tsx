@@ -28,6 +28,7 @@ import type {
 import {
   extractEmbeddedCoverDataUrl,
   shouldAutoExtractCover,
+  yieldForBackgroundWork,
 } from './utils/coverExtractor';
 import { loadAnyDocumentFile } from './utils/documentLoader';
 import {
@@ -70,6 +71,15 @@ import {
 } from './utils/tauriBridge';
 
 const SUPPORTED_EXT_RE = /\.(pdf|epub|mobi|azw3?|djvu?)$/i;
+
+function bytesToFile(bytes: Uint8Array, fileName: string, type?: string): File {
+  // Avoid duplicating multi-megabyte buffers when backed by a standard ArrayBuffer.
+  const part: BlobPart =
+    bytes.buffer instanceof ArrayBuffer
+      ? (bytes as Uint8Array<ArrayBuffer>)
+      : bytes.slice();
+  return new File([part], fileName, type ? { type } : undefined);
+}
 
 async function collectFilesFromDirHandle(
   handle: FileSystemDirectoryHandle,
@@ -156,6 +166,10 @@ export default function App() {
   booksRef.current = books;
   const watchedFoldersRef = useRef<string[]>(watchedFolders);
   watchedFoldersRef.current = watchedFolders;
+  const activeTabRef = useRef<AppTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const isReadingRef = useRef<boolean>(false);
+  isReadingRef.current = Boolean(pdfDoc);
   const attemptedCoverIdsRef = useRef<Set<string>>(new Set());
   const isExtractingCoversRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
@@ -190,9 +204,26 @@ export default function App() {
     saveWatchedFolders(watchedFolders);
   }, [watchedFolders]);
 
+  // Debounce library persistence so spoken sentence progress and cover batches never block the UI thread.
   useEffect(() => {
-    saveLibraryBooks(books);
+    const timer = window.setTimeout(() => {
+      saveLibraryBooks(books);
+    }, 600);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [books]);
+
+  useEffect(() => {
+    const flush = () => {
+      saveLibraryBooks(booksRef.current);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
 
   useEffect(() => {
     saveRecentBookIds(recentIds);
@@ -231,32 +262,68 @@ export default function App() {
     };
   }, []);
 
-  // Background extraction of embedded default covers for folder/upload books missing one
+  // Calm, batched background extraction of embedded default covers.
+  // Pauses immediately while reading or away from the Library tab so UI stays silky smooth.
+  const isReading = Boolean(pdfDoc);
   useEffect(() => {
-    if (!coversHydrated || isExtractingCoversRef.current) return;
+    if (!coversHydrated || isReading || activeTab !== 'library' || isExtractingCoversRef.current) {
+      return;
+    }
 
-    const hasCandidate = books.some(
-      (b) =>
-        (b.source === 'folder' || b.source === 'upload') &&
-        !b.coverUrl &&
-        !b.hasStoredCover &&
-        shouldAutoExtractCover(b.format, b.fileSizeBytes) &&
-        !attemptedCoverIdsRef.current.has(b.id)
-    );
-    if (!hasCandidate) return;
+    const pickNextCandidate = (): LibraryBook | undefined => {
+      let mobiCandidate: LibraryBook | undefined;
+      let pdfCandidate: LibraryBook | undefined;
+      for (const b of booksRef.current) {
+        if (
+          (b.source !== 'folder' && b.source !== 'upload') ||
+          b.coverUrl ||
+          b.hasStoredCover ||
+          !shouldAutoExtractCover(b.format, b.fileSizeBytes) ||
+          attemptedCoverIdsRef.current.has(b.id)
+        ) {
+          continue;
+        }
+        // Prioritize fast EPUB ZIP cover peeks before heavier Kindle/PDF parsing.
+        if (b.format === 'epub') return b;
+        if (b.format === 'pdf') {
+          if (!pdfCandidate) pdfCandidate = b;
+        } else if (!mobiCandidate) {
+          mobiCandidate = b;
+        }
+      }
+      return mobiCandidate ?? pdfCandidate;
+    };
+
+    if (!pickNextCandidate()) return;
 
     isExtractingCoversRef.current = true;
+    const pendingUpdates = new Map<string, string>();
+    const flushUpdates = () => {
+      if (pendingUpdates.size === 0 || !isMountedRef.current) return;
+      const batch = new Map(pendingUpdates);
+      pendingUpdates.clear();
+      setBooks((prev) => {
+        let changed = false;
+        const next = prev.map((b) => {
+          const cover = batch.get(b.id);
+          if (cover && !b.coverUrl && !b.hasStoredCover) {
+            changed = true;
+            return { ...b, coverUrl: cover, hasStoredCover: true };
+          }
+          return b;
+        });
+        return changed ? next : prev;
+      });
+    };
+
     void (async () => {
       try {
-        while (isMountedRef.current) {
-          const next = booksRef.current.find(
-            (b) =>
-              (b.source === 'folder' || b.source === 'upload') &&
-              !b.coverUrl &&
-              !b.hasStoredCover &&
-              shouldAutoExtractCover(b.format, b.fileSizeBytes) &&
-              !attemptedCoverIdsRef.current.has(b.id)
-          );
+        while (
+          isMountedRef.current &&
+          !isReadingRef.current &&
+          activeTabRef.current === 'library'
+        ) {
+          const next = pickNextCandidate();
           if (!next) break;
           attemptedCoverIdsRef.current.add(next.id);
 
@@ -267,14 +334,14 @@ export default function App() {
                 next.filePath,
                 watchedFoldersRef.current
               );
-              file = new File([bytes.slice()], next.fileName);
+              file = bytesToFile(bytes, next.fileName);
             } else {
               const blob = await getStoredFile(next.id);
               if (blob) {
                 file = new File([blob], next.fileName, { type: blob.type });
               }
             }
-            if (!file || !isMountedRef.current) continue;
+            if (!file || !isMountedRef.current || isReadingRef.current) continue;
 
             const coverDataUrl = await extractEmbeddedCoverDataUrl(
               file,
@@ -283,24 +350,22 @@ export default function App() {
             if (!coverDataUrl || !isMountedRef.current) continue;
 
             await saveStoredCover(next.id, coverDataUrl);
-            if (!isMountedRef.current) break;
-
-            setBooks((prev) =>
-              prev.map((b) =>
-                b.id === next.id && !b.coverUrl && !b.hasStoredCover
-                  ? { ...b, coverUrl: coverDataUrl, hasStoredCover: true }
-                  : b
-              )
-            );
+            pendingUpdates.set(next.id, coverDataUrl);
+            if (pendingUpdates.size >= 4) {
+              flushUpdates();
+            }
           } catch {
             // Skip unreadable or coverless books silently
           }
+
+          await yieldForBackgroundWork(150);
         }
+        flushUpdates();
       } finally {
         isExtractingCoversRef.current = false;
       }
     })();
-  }, [books, coversHydrated, watchedFolders]);
+  }, [activeTab, books, coversHydrated, isReading, watchedFolders]);
 
   const allSentences = useMemo<SentenceSegment[]>(() => {
     if (!pdfDoc) return [];
@@ -590,7 +655,11 @@ export default function App() {
         setPdfProxy(null);
         setDjvuDoc(null);
 
-        const loaded = await loadAnyDocumentFile(file);
+        const bookId = existingBookId ?? buildBookIdFromFile(file.name, file.size);
+        const existingBook = booksRef.current.find((b) => b.id === bookId);
+        const loaded = await loadAnyDocumentFile(file, {
+          skipCover: Boolean(existingBook?.coverUrl || existingBook?.hasStoredCover),
+        });
         if (loaded.pdfProxy) {
           proxyRef.current = loaded.pdfProxy;
           setPdfProxy(loaded.pdfProxy);
@@ -598,9 +667,6 @@ export default function App() {
         if (loaded.djvuDoc) {
           setDjvuDoc(loaded.djvuDoc);
         }
-
-        const bookId = existingBookId ?? buildBookIdFromFile(file.name, file.size);
-        const existingBook = booksRef.current.find((b) => b.id === bookId);
 
         if (!existingBookId) {
           await saveStoredFile(bookId, file);
@@ -724,7 +790,7 @@ export default function App() {
         try {
           setIsLoading(true);
           const bytes = await readNativeLibraryFile(book.filePath, watchedFolders);
-          const file = new File([bytes.slice()], book.fileName);
+          const file = bytesToFile(bytes, book.fileName);
           await openDocumentFile(file, book.id, startMode);
         } catch (err) {
           setIsLoading(false);
@@ -757,6 +823,25 @@ export default function App() {
       await openDocumentFile(file, null, 'resume');
     },
     [openDocumentFile]
+  );
+
+  // Stable callbacks so React.memo(BookTile) avoids re-rendering unaffected tiles
+  const handleOpenBookDetails = useCallback((book: LibraryBook) => {
+    setSelectedDetailBookId(book.id);
+  }, []);
+
+  const handleResumeBook = useCallback(
+    (book: LibraryBook) => {
+      void handleOpenBook(book, 'resume');
+    },
+    [handleOpenBook]
+  );
+
+  const handleRestartBook = useCallback(
+    (book: LibraryBook) => {
+      void handleOpenBook(book, 'restart');
+    },
+    [handleOpenBook]
   );
 
   // Close active book and return to chosen top-level tab
@@ -1081,8 +1166,9 @@ export default function App() {
                   playbackStatus={speech.status}
                   autoScroll={autoScroll}
                   unitLabel={unitLabel}
-                  onSelectSentence={(idx) => speech.playFrom(idx)}
+                  onSelectSentence={speech.playFrom}
                   onReadPage={handleReadPage}
+                  onSelectPage={setCurrentPageNumber}
                 />
               )}
             </main>
@@ -1113,9 +1199,9 @@ export default function App() {
       ) : activeTab === 'recent' ? (
         <RecentView
           books={recentBooks}
-          onOpenDetails={(book) => setSelectedDetailBookId(book.id)}
-          onRead={(book) => void handleOpenBook(book, 'resume')}
-          onStartOver={(book) => void handleOpenBook(book, 'restart')}
+          onOpenDetails={handleOpenBookDetails}
+          onRead={handleResumeBook}
+          onStartOver={handleRestartBook}
           onClearRecent={() => setRecentIds([])}
         />
       ) : activeTab === 'settings' ? (
@@ -1148,17 +1234,17 @@ export default function App() {
           onRescanFolders={() => void scanAllFolders(watchedFolders)}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onDropFile={(file) => void handleSelectFile(file)}
-          onOpenDetails={(book) => setSelectedDetailBookId(book.id)}
-          onRead={(book) => void handleOpenBook(book, 'resume')}
-          onStartOver={(book) => void handleOpenBook(book, 'restart')}
+          onOpenDetails={handleOpenBookDetails}
+          onRead={handleResumeBook}
+          onStartOver={handleRestartBook}
         />
       )}
 
       <BookDetailModal
         book={selectedDetailBook}
         onClose={() => setSelectedDetailBookId(null)}
-        onRead={(book) => void handleOpenBook(book, 'resume')}
-        onStartOver={(book) => void handleOpenBook(book, 'restart')}
+        onRead={handleResumeBook}
+        onStartOver={handleRestartBook}
         onToggleRead={handleToggleRead}
         onToggleFavourite={handleToggleFavourite}
         onUpdateCover={handleUpdateCover}
