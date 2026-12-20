@@ -120,3 +120,44 @@ test('buildEbookDocument splits oversized heading blocks instead of creating one
     assert.ok(s.text.length <= 1200);
   }
 });
+
+test('extractBlocksFromHtml rejoins mid-sentence <p> and <br> wraps while keeping headings and true paragraphs separate', () => {
+  const html = `
+    <html>
+      <body>
+        <h2>The Hunchback's Tale</h2>
+        <p>...man with a liking for pleasure and entertainment. He used to go out with his wife from time to time to see the sights. One</p>
+        <p>afternoon, the two of them went early and came back home towards evening. On their way home, they found a hunchback whose</p>
+        <p>strange appearance would raise a laugh even from a man who had been cheated in a bargain and which would dispel the grief.</p>
+        <p>He invited the poor fel-<br/>low to supper in<br/>Baghdad.</p>
+      </body>
+    </html>
+  `;
+  const blocks = extractBlocksFromHtml(html);
+  assert.equal(blocks.length, 3);
+  assert.deepEqual(blocks[0], { text: "The Hunchback's Tale", isHeading: true });
+  assert.equal(
+    blocks[1].text,
+    '...man with a liking for pleasure and entertainment. He used to go out with his wife from time to time to see the sights. One afternoon, the two of them went early and came back home towards evening. On their way home, they found a hunchback whose strange appearance would raise a laugh even from a man who had been cheated in a bargain and which would dispel the grief.'
+  );
+  assert.equal(blocks[2].text, 'He invited the poor fellow to supper in Baghdad.');
+
+  const doc = buildEbookDocument([{ blocks }], {
+    id: 'hunchback-test',
+    title: 'Tales',
+    fileName: 'tales.epub',
+    fileSizeBytes: 1000,
+    format: 'epub',
+  });
+  assert.ok(
+    doc.pages[0].sentences.some((s) =>
+      s.text.includes('One afternoon, the two of them went early and came back home towards evening.')
+    )
+  );
+  assert.ok(
+    doc.pages[0].sentences.some((s) =>
+      s.text.includes('hunchback whose strange appearance would raise a laugh')
+    )
+  );
+});
+

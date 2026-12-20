@@ -80,6 +80,60 @@ export function buildBookIdFromFile(fileName: string, sizeBytes: number): string
   return `file:${fileName.toLowerCase()}:${sizeBytes}`;
 }
 
+export function normalizeSentenceAnchor(text: string | undefined | null): string | undefined {
+  if (!text || typeof text !== 'string') return undefined;
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.slice(0, 160);
+}
+
+/**
+ * Resolves the best matching sentence index and page number for Resume,
+ * anchoring on the last spoken sentence text when sentence counts shift.
+ */
+export function resolveResumeSentence(
+  sentences: Array<{ globalIndex: number; pageNumber: number; text: string }>,
+  lastSentenceIndex?: number,
+  lastSentenceText?: string
+): { sentenceIndex: number; pageNumber: number } {
+  if (sentences.length === 0) {
+    return { sentenceIndex: 0, pageNumber: 1 };
+  }
+
+  const clampedIdx =
+    typeof lastSentenceIndex === 'number' && Number.isFinite(lastSentenceIndex)
+      ? Math.max(0, Math.min(Math.floor(lastSentenceIndex), sentences.length - 1))
+      : 0;
+
+  const anchor = normalizeSentenceAnchor(lastSentenceText)?.toLowerCase();
+  if (anchor) {
+    const atIndex = sentences[clampedIdx];
+    const atIndexNorm = atIndex.text.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (atIndexNorm === anchor || atIndexNorm.includes(anchor) || anchor.includes(atIndexNorm)) {
+      return { sentenceIndex: atIndex.globalIndex, pageNumber: atIndex.pageNumber };
+    }
+
+    const snippet = anchor.slice(0, 80);
+    // Exact match anywhere first, then substring match if segmentation merged/split a sentence.
+    let bestSub: { sentenceIndex: number; pageNumber: number } | null = null;
+    for (const s of sentences) {
+      const norm = s.text.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (norm === anchor) {
+        return { sentenceIndex: s.globalIndex, pageNumber: s.pageNumber };
+      }
+      if (!bestSub && snippet.length >= 12 && (norm.includes(snippet) || (norm.length >= 12 && anchor.includes(norm)))) {
+        bestSub = { sentenceIndex: s.globalIndex, pageNumber: s.pageNumber };
+      }
+    }
+    if (bestSub) {
+      return bestSub;
+    }
+  }
+
+  const fallback = sentences[clampedIdx];
+  return { sentenceIndex: fallback.globalIndex, pageNumber: fallback.pageNumber };
+}
+
 export function formatMatchesCategory(
   book: Pick<LibraryBook, 'format' | 'favourite'>,
   category: LibraryCategory

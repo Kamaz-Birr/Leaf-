@@ -160,3 +160,26 @@ test('splitSentenceRanges splits oversized run-on sentences cleanly below TTS li
     assert.ok(r.text.length > 0 && r.text.length <= MAX_TTS_SEGMENT_CHARS);
   }
 });
+
+test('splitSentenceRanges and buildPageSentences do not break mid-sentence across carriage returns or PDF gaps', () => {
+  const input =
+    'He used to go out with his wife to see the sights. One\n\nafternoon, the two of them went early. On their way home, they found a hunchback whose\n\nstrange appearance would raise a laugh.';
+  const ranges = splitSentenceRanges(input);
+  assert.deepEqual(
+    ranges.map((r) => r.text),
+    [
+      'He used to go out with his wife to see the sights.',
+      'One afternoon, the two of them went early.',
+      'On their way home, they found a hunchback whose strange appearance would raise a laugh.',
+    ]
+  );
+
+  const pdfItems = [
+    { str: 'One', nx: 0.1, ny: 0.1, nw: 0.2, nh: 0.02 },
+    { str: 'afternoon, they walked.', nx: 0.1, ny: 0.14, nw: 0.4, nh: 0.02 },
+  ];
+  const built = buildPageSentences(pdfItems, 1, 0);
+  assert.equal(built.sentences.length, 1);
+  assert.equal(built.sentences[0].text, 'One afternoon, they walked.');
+});
+

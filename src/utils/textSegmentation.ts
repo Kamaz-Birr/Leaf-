@@ -164,7 +164,7 @@ function splitOversizedRange(
     }
 
     const cutAt = splitOffset !== -1 ? cursor + splitOffset : windowEnd;
-    const trimmed = text.slice(cursor, cutAt).trim();
+    const trimmed = text.slice(cursor, cutAt).replace(/\s*\n+\s*/g, ' ').trim();
     if (trimmed.length > 0) {
       result.push({ start: cursor, end: cutAt, text: trimmed });
     }
@@ -189,7 +189,7 @@ export function splitSentenceRanges(
   let sentenceStart = 0;
 
   const pushRange = (start: number, end: number) => {
-    const trimmed = text.slice(start, end).trim();
+    const trimmed = text.slice(start, end).replace(/\s*\n+\s*/g, ' ').trim();
     if (trimmed.length === 0) return;
     if (trimmed.length > maxChars) {
       ranges.push(...splitOversizedRange(text, start, end, maxChars));
@@ -205,14 +205,26 @@ export function splitSentenceRanges(
   for (let i = sentenceStart; i < len; i++) {
     const ch = text[i];
 
-    // Hard paragraph break (double newline)
+    // Hard paragraph break (double newline), unless it clearly wraps mid-sentence
     if (ch === '\n' && text[i + 1] === '\n') {
-      pushRange(sentenceStart, i);
-      i++;
-      while (i + 1 < len && /\s/.test(text[i + 1])) {
-        i++;
+      let nextPos = i + 2;
+      while (nextPos < len && /\s/.test(text[nextPos])) {
+        nextPos++;
       }
-      sentenceStart = i + 1;
+      const prevTrimmed = text.slice(sentenceStart, i).trimEnd();
+      const nextChar = text[nextPos] ?? '';
+      const continuesMidSentence =
+        prevTrimmed.length > 0 &&
+        nextChar.length > 0 &&
+        !/[.!?:;…]["'”’)\]]*$/.test(prevTrimmed) &&
+        (/^[a-z,;)\]]/.test(nextChar) || /[,;—–-]$/.test(prevTrimmed));
+      if (continuesMidSentence) {
+        i = nextPos - 1;
+        continue;
+      }
+      pushRange(sentenceStart, i);
+      i = nextPos - 1;
+      sentenceStart = nextPos;
       continue;
     }
 
@@ -327,7 +339,14 @@ export function buildPageSentences(
       const fontSizeChanged = Math.abs(item.nh - prev.nh) > 0.0025;
       const paragraphGap = lineGap > Math.min(item.nh, prev.nh) * 0.42;
 
-      if (!sameLine && (fontSizeChanged || paragraphGap)) {
+      const bufTrimmed = buffer.trimEnd();
+      const continuesMidSentence =
+        !fontSizeChanged &&
+        bufTrimmed.length > 0 &&
+        !/[.!?:;…]["'”’)\]]*$/.test(bufTrimmed) &&
+        (/^[a-z,;)\]]/.test(textPart) || /[,;—–-]$/.test(bufTrimmed));
+
+      if (!sameLine && (fontSizeChanged || (paragraphGap && !continuesMidSentence))) {
         buffer += '\n\n';
       } else if (!buffer.endsWith('\n') && !buffer.endsWith(' ')) {
         // Rejoin hyphenated line wraps cleanly

@@ -53,6 +53,8 @@ import {
   loadSettings,
   loadWatchedFolders,
   normalizeScannedFormat,
+  normalizeSentenceAnchor,
+  resolveResumeSentence,
   saveLibraryBooks,
   saveRecentBookIds,
   saveSettings,
@@ -135,6 +137,7 @@ export default function App() {
   const [djvuDoc, setDjvuDoc] = useState<DjVuDocument | null>(null);
   const [currentPageNumber, setCurrentPageNumber] = useState<number>(1);
   const [initialSentenceIndex, setInitialSentenceIndex] = useState<number>(0);
+  const [resumeScrollNonce, setResumeScrollNonce] = useState<number>(0);
   const [viewMode, setViewMode] = useState<ReaderViewMode>('pdf');
   const [scale, setScale] = useState<number>(() => {
     const initial = loadSettings().defaultZoom;
@@ -377,9 +380,16 @@ export default function App() {
   const formatLabel = pdfDoc ? formatDisplayLabel(pdfDoc.format) : undefined;
 
   const updateBookProgress = useCallback(
-    (bookId: string, pageNumber: number, sentenceIndex: number, totalSentences?: number, totalPages?: number) => {
-      setBooks((prev) =>
-        prev.map((b) =>
+    (
+      bookId: string,
+      pageNumber: number,
+      sentenceIndex: number,
+      lastSentenceText?: string,
+      totalSentences?: number,
+      totalPages?: number
+    ) => {
+      setBooks((prev) => {
+        const next = prev.map((b) =>
           b.id === bookId
             ? {
                 ...b,
@@ -387,22 +397,37 @@ export default function App() {
                 lastOpenedAt: Date.now(),
                 lastPageNumber: pageNumber,
                 lastSentenceIndex: sentenceIndex,
+                lastSentenceText:
+                  lastSentenceText !== undefined
+                    ? normalizeSentenceAnchor(lastSentenceText)
+                    : b.lastSentenceText,
                 totalSentences: totalSentences ?? b.totalSentences,
                 totalPages: totalPages ?? b.totalPages,
               }
             : b
-        )
-      );
+        );
+        booksRef.current = next;
+        return next;
+      });
     },
     []
   );
+
+  const flushLibraryNow = useCallback(() => {
+    saveLibraryBooks(booksRef.current);
+  }, []);
 
   const handleSentenceChange = useCallback(
     (sentence: SentenceSegment) => {
       setCurrentPageNumber(sentence.pageNumber);
       const bookId = activeBookIdRef.current;
       if (bookId) {
-        updateBookProgress(bookId, sentence.pageNumber, sentence.globalIndex);
+        updateBookProgress(
+          bookId,
+          sentence.pageNumber,
+          sentence.globalIndex,
+          sentence.text
+        );
       }
     },
     [updateBookProgress]
@@ -414,6 +439,7 @@ export default function App() {
     defaultVoiceURI: settings.defaultVoiceURI,
     defaultRate: settings.defaultRate,
     onSentenceChange: handleSentenceChange,
+    onPause: flushLibraryNow,
   });
 
   const activeSentence = allSentences[speech.activeIndex] ?? null;
@@ -676,85 +702,98 @@ export default function App() {
           await saveStoredCover(bookId, loaded.coverDataUrl);
         }
 
-        const targetSentenceIdx =
-          startMode === 'resume' && typeof existingBook?.lastSentenceIndex === 'number'
-            ? Math.max(
-                0,
-                Math.min(
-                  existingBook.lastSentenceIndex,
-                  Math.max(0, loaded.document.totalSentences - 1)
-                )
+        const flatSentences = loaded.document.pages.flatMap((p) => p.sentences);
+        const resolved =
+          startMode === 'resume' && existingBook?.hasStartedReading
+            ? resolveResumeSentence(
+                flatSentences,
+                existingBook.lastSentenceIndex,
+                existingBook.lastSentenceText
               )
-            : 0;
+            : {
+                sentenceIndex: 0,
+                pageNumber: flatSentences[0]?.pageNumber ?? 1,
+              };
 
-        const targetPage =
-          startMode === 'resume' && typeof existingBook?.lastPageNumber === 'number'
-            ? Math.max(1, Math.min(existingBook.lastPageNumber, loaded.document.numPages))
-            : 1;
+        const targetSentenceIdx = resolved.sentenceIndex;
+        const targetPage = resolved.pageNumber;
+        const targetSentenceText = normalizeSentenceAnchor(
+          flatSentences[targetSentenceIdx]?.text
+        );
 
         setInitialSentenceIndex(targetSentenceIdx);
         setPdfDoc(loaded.document);
         setActiveBookId(bookId);
         setCurrentPageNumber(targetPage);
         setViewMode(isFixedLayoutFormat(loaded.format) ? 'pdf' : 'transcript');
+        if (startMode === 'resume' && targetSentenceIdx > 0) {
+          setResumeScrollNonce((n) => n + 1);
+        }
         recordRecent(bookId);
 
         const parsedFile = parseBookFilename(file.name);
         setBooks((prev) => {
           const idx = prev.findIndex((b) => b.id === bookId);
           const now = Date.now();
-          if (idx === -1) {
-            return [
-              ...prev,
-              {
-                id: bookId,
-                title: parsedFile.title || loaded.document.title,
-                author: parsedFile.author || loaded.author,
-                authors: parsedFile.authors.length > 0 ? parsedFile.authors : undefined,
-                publisher: parsedFile.publisher,
-                year: parsedFile.year,
-                fileName: file.name,
-                format: loaded.format,
-                fileSizeBytes: file.size,
-                source: 'upload',
-                coverUrl: loaded.coverDataUrl,
-                hasStoredCover: Boolean(loaded.coverDataUrl),
-                favourite: false,
-                markedAsRead: false,
-                hasStartedReading: true,
-                lastOpenedAt: now,
-                lastPageNumber: targetPage,
-                lastSentenceIndex: targetSentenceIdx,
-                totalPages: loaded.document.numPages,
-                totalSentences: loaded.document.totalSentences,
-                addedAt: now,
-              },
-            ];
-          }
-          return prev.map((b) =>
-            b.id === bookId
-              ? {
-                  ...b,
-                  author: b.author || parsedFile.author || loaded.author,
-                  authors:
-                    b.authors && b.authors.length > 0
-                      ? b.authors
-                      : parsedFile.authors.length > 0
-                        ? parsedFile.authors
-                        : undefined,
-                  publisher: b.publisher || parsedFile.publisher,
-                  year: b.year || parsedFile.year,
-                  coverUrl: b.coverUrl || loaded.coverDataUrl,
-                  hasStoredCover: b.hasStoredCover || Boolean(loaded.coverDataUrl),
-                  hasStartedReading: true,
-                  lastOpenedAt: now,
-                  lastPageNumber: targetPage,
-                  lastSentenceIndex: targetSentenceIdx,
-                  totalPages: loaded.document.numPages,
-                  totalSentences: loaded.document.totalSentences,
-                }
-              : b
-          );
+          const next =
+            idx === -1
+              ? [
+                  ...prev,
+                  {
+                    id: bookId,
+                    title: parsedFile.title || loaded.document.title,
+                    author: parsedFile.author || loaded.author,
+                    authors:
+                      parsedFile.authors.length > 0 ? parsedFile.authors : undefined,
+                    publisher: parsedFile.publisher,
+                    year: parsedFile.year,
+                    fileName: file.name,
+                    format: loaded.format,
+                    fileSizeBytes: file.size,
+                    source: 'upload' as const,
+                    coverUrl: loaded.coverDataUrl,
+                    hasStoredCover: Boolean(loaded.coverDataUrl),
+                    favourite: false,
+                    markedAsRead: false,
+                    hasStartedReading: true,
+                    lastOpenedAt: now,
+                    lastPageNumber: targetPage,
+                    lastSentenceIndex: targetSentenceIdx,
+                    lastSentenceText: targetSentenceText,
+                    totalPages: loaded.document.numPages,
+                    totalSentences: loaded.document.totalSentences,
+                    addedAt: now,
+                  },
+                ]
+              : prev.map((b) =>
+                  b.id === bookId
+                    ? {
+                        ...b,
+                        author: b.author || parsedFile.author || loaded.author,
+                        authors:
+                          b.authors && b.authors.length > 0
+                            ? b.authors
+                            : parsedFile.authors.length > 0
+                              ? parsedFile.authors
+                              : undefined,
+                        publisher: b.publisher || parsedFile.publisher,
+                        year: b.year || parsedFile.year,
+                        coverUrl: b.coverUrl || loaded.coverDataUrl,
+                        hasStoredCover:
+                          b.hasStoredCover || Boolean(loaded.coverDataUrl),
+                        hasStartedReading: true,
+                        lastOpenedAt: now,
+                        lastPageNumber: targetPage,
+                        lastSentenceIndex: targetSentenceIdx,
+                        lastSentenceText: targetSentenceText,
+                        totalPages: loaded.document.numPages,
+                        totalSentences: loaded.document.totalSentences,
+                      }
+                    : b
+                );
+          booksRef.current = next;
+          saveLibraryBooks(next);
+          return next;
         });
       } catch (err) {
         const message =
@@ -844,18 +883,10 @@ export default function App() {
     [handleOpenBook]
   );
 
-  // Close active book and return to chosen top-level tab
+  // Close active book and return to chosen top-level tab without overwriting Resume with a browsed page
   const handleSelectTab = useCallback(
     (tab: AppTab) => {
-      if (activeBookIdRef.current && pdfDoc) {
-        updateBookProgress(
-          activeBookIdRef.current,
-          currentPageNumber,
-          speech.activeIndex,
-          pdfDoc.totalSentences,
-          pdfDoc.numPages
-        );
-      }
+      flushLibraryNow();
       speech.stop();
       closeCurrentProxy();
       setActiveBookId(null);
@@ -865,7 +896,7 @@ export default function App() {
       setErrorMessage(null);
       setActiveTab(tab);
     },
-    [closeCurrentProxy, currentPageNumber, pdfDoc, speech, updateBookProgress]
+    [closeCurrentProxy, flushLibraryNow, speech]
   );
 
   // Keyboard shortcuts while reading
@@ -1165,6 +1196,7 @@ export default function App() {
                   activeWordRange={speech.activeWordRange}
                   playbackStatus={speech.status}
                   autoScroll={autoScroll}
+                  resumeScrollNonce={resumeScrollNonce}
                   unitLabel={unitLabel}
                   onSelectSentence={speech.playFrom}
                   onReadPage={handleReadPage}

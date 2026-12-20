@@ -147,6 +147,7 @@ export interface LibraryBook {
   lastOpenedAt?: number;
   lastPageNumber?: number;
   lastSentenceIndex?: number;
+  lastSentenceText?: string;
   totalSentences?: number;
   totalPages?: number;
   addedAt: number;

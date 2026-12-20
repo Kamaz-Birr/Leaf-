@@ -151,7 +151,7 @@ const BLOCK_TAGS = new Set([
 
 function normalizeWhitespace(value: string): string {
   return value
-    .replace(/[\u200b\ufeff]/g, '')
+    .replace(/[\u00ad\u200b\ufeff]/g, '')
     .replace(/[\u00a0]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -171,6 +171,69 @@ function decodeBasicEntities(input: string): string {
     .replace(/&#(\d+);/g, (_, dec: string) =>
       String.fromCodePoint(parseInt(dec, 10))
     );
+}
+
+const CONTINUATION_STOPWORDS = new Set([
+  'a', 'an', 'the', 'in', 'on', 'at', 'to', 'of', 'for', 'with', 'by', 'from',
+  'and', 'or', 'but', 'nor', 'that', 'which', 'who', 'whom', 'whose', 'into',
+  'onto', 'upon', 'over', 'under', 'through', 'between', 'among', 'his', 'her',
+  'their', 'its', 'our', 'your', 'my', 'was', 'were', 'is', 'are', 'be', 'been',
+  'had', 'has', 'have',
+]);
+
+const CONTINUATION_ABBREVIATIONS = /\b(?:dr|mr|mrs|ms|prof|sr|jr|st|fig|eq|no|vol|pp|vs)\.$/i;
+
+/**
+ * Rejoins consecutive body blocks that were split mid-sentence by hard line wraps
+ * (<br>, PDF-to-EPUB <p> tags per line, or Unicode line separators).
+ */
+export function mergeContinuationBlocks(blocks: StructuredBlock[]): StructuredBlock[] {
+  const merged: StructuredBlock[] = [];
+
+  for (const raw of blocks) {
+    const clean = normalizeWhitespace(raw.text);
+    if (!clean) continue;
+
+    const prev = merged[merged.length - 1];
+    if (!prev || prev.isHeading || raw.isHeading) {
+      merged.push({ text: clean, isHeading: raw.isHeading });
+      continue;
+    }
+
+    const prevText = prev.text;
+    const endsWithTerminal = /[.!?:;…]["'”’)\]]*$/.test(prevText);
+    const endsWithWordHyphen = /[A-Za-z]-$/.test(prevText) && !/\s-$/.test(prevText);
+    const endsWithCommaOrDash = /[,;—–-]$/.test(prevText);
+    const startsWithLowerOrPunct = /^[a-z,;)\]]/.test(clean);
+    const startsWithLetterOrQuote = /^[A-Za-z“‘"'(]/.test(clean);
+
+    let shouldMerge = false;
+    if (endsWithWordHyphen && /^[a-z]/.test(clean)) {
+      prev.text = `${prevText.slice(0, -1)}${clean}`;
+      continue;
+    }
+
+    if (endsWithCommaOrDash && startsWithLetterOrQuote) {
+      shouldMerge = true;
+    } else if (!endsWithTerminal && startsWithLowerOrPunct) {
+      shouldMerge = true;
+    } else if (CONTINUATION_ABBREVIATIONS.test(prevText) && /^[A-Za-z0-9]/.test(clean)) {
+      shouldMerge = true;
+    } else if (!endsWithTerminal && prevText.length >= 25 && /^[A-Z]/.test(clean)) {
+      const lastWord = prevText.match(/([A-Za-z]+)$/)?.[1]?.toLowerCase();
+      if (lastWord && CONTINUATION_STOPWORDS.has(lastWord)) {
+        shouldMerge = true;
+      }
+    }
+
+    if (shouldMerge) {
+      prev.text = `${prevText} ${clean}`;
+    } else {
+      merged.push({ text: clean, isHeading: false });
+    }
+  }
+
+  return merged;
 }
 
 /**
@@ -197,7 +260,7 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
 
     const collectText = (node: Node): string => {
       if (node.nodeType === 3) {
-        return (node.textContent ?? '').replace(/[\u2028\u2029]/g, '\n');
+        return (node.textContent ?? '').replace(/[\u000b\u000c\u0085\u2028\u2029]/g, '\n');
       }
       if (node.nodeType !== 1) return '';
       const el = node as Element;
@@ -290,7 +353,7 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
       walk(doc.body);
     }
 
-    return blocks;
+    return mergeContinuationBlocks(blocks);
   }
 
   // Pure-Node fallback (used in unit tests without DOMParser)
@@ -324,7 +387,7 @@ export function extractBlocksFromHtml(html: string): StructuredBlock[] {
       blocks.push({ text: fallback, isHeading: false });
     }
   }
-  return blocks;
+  return mergeContinuationBlocks(blocks);
 }
 
 export function buildEbookDocument(
@@ -342,7 +405,9 @@ export function buildEbookDocument(
   let totalWords = 0;
 
   for (const chapter of chapters) {
-    const validBlocks = chapter.blocks.filter((b) => b.text.trim().length > 0);
+    const validBlocks = mergeContinuationBlocks(
+      chapter.blocks.filter((b) => b.text.trim().length > 0)
+    );
     if (validBlocks.length === 0) continue;
 
     const pageNumber = pages.length + 1;

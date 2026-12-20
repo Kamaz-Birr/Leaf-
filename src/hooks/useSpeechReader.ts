@@ -40,6 +40,7 @@ interface UseSpeechReaderOptions {
   defaultVoiceURI?: string;
   defaultRate?: number;
   onSentenceChange?: (sentence: SentenceSegment) => void;
+  onPause?: () => void;
 }
 
 const MAX_CLIENT_AUDIO_CACHE = 80;
@@ -51,6 +52,7 @@ export function useSpeechReader({
   defaultVoiceURI,
   defaultRate,
   onSentenceChange,
+  onPause,
 }: UseSpeechReaderOptions) {
   const [status, setStatus] = useState<PlaybackStatus>('idle');
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
@@ -115,6 +117,9 @@ export function useSpeechReader({
 
   const onSentenceChangeRef = useRef(onSentenceChange);
   onSentenceChangeRef.current = onSentenceChange;
+
+  const onPauseRef = useRef(onPause);
+  onPauseRef.current = onPause;
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
@@ -703,6 +708,7 @@ export function useSpeechReader({
       }
     }
     setStatus('paused');
+    onPauseRef.current?.();
   }, [clearTimers]);
 
   const stop = useCallback(() => {
@@ -732,7 +738,6 @@ export function useSpeechReader({
       stopHtmlAudio(true);
       setActiveIndex(nextIdx);
       setActiveWordRange(null);
-      onSentenceChangeRef.current?.(list[nextIdx]);
     }
   }, [speakAtIndex, stopHtmlAudio]);
 
@@ -746,7 +751,6 @@ export function useSpeechReader({
       stopHtmlAudio(true);
       setActiveIndex(prevIdx);
       setActiveWordRange(null);
-      onSentenceChangeRef.current?.(list[prevIdx]);
     }
   }, [speakAtIndex, stopHtmlAudio]);
 
@@ -760,7 +764,6 @@ export function useSpeechReader({
         stopHtmlAudio(true);
         setActiveIndex(index);
         setActiveWordRange(null);
-        onSentenceChangeRef.current?.(list[index]);
       }
     },
     [speakAtIndex, stopHtmlAudio]

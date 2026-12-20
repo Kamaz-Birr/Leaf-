@@ -13,6 +13,7 @@ interface TranscriptViewProps {
   activeWordRange: { start: number; end: number } | null;
   playbackStatus: PlaybackStatus;
   autoScroll: boolean;
+  resumeScrollNonce?: number;
   unitLabel?: string;
   onSelectSentence: (globalIndex: number) => void;
   onReadPage: (pageNumber: number) => void;
@@ -85,6 +86,7 @@ export function TranscriptView({
   activeWordRange,
   playbackStatus,
   autoScroll,
+  resumeScrollNonce = 0,
   unitLabel = 'Page',
   onSelectSentence,
   onReadPage,
@@ -100,6 +102,8 @@ export function TranscriptView({
     [pages, currentPageNumber]
   );
 
+  const lastResumeNonceRef = useRef<number>(0);
+
   useEffect(() => {
     if (!autoScroll || playbackStatus !== 'playing') return;
     if (activeSentenceRef.current) {
@@ -109,6 +113,22 @@ export function TranscriptView({
       });
     }
   }, [activeGlobalSentenceIndex, autoScroll, playbackStatus]);
+
+  useEffect(() => {
+    if (resumeScrollNonce <= 0 || resumeScrollNonce === lastResumeNonceRef.current) {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      if (activeSentenceRef.current) {
+        activeSentenceRef.current.scrollIntoView({
+          behavior: 'auto',
+          block: 'center',
+        });
+        lastResumeNonceRef.current = resumeScrollNonce;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [resumeScrollNonce, activeGlobalSentenceIndex, currentPageNumber]);
 
   useEffect(() => {
     if (prevPageRef.current !== currentPageNumber) {

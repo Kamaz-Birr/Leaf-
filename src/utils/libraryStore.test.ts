@@ -6,6 +6,8 @@ import {
   countBooksByCategory,
   filterLibraryBooks,
   MAX_RECENT_BOOKS,
+  normalizeSentenceAnchor,
+  resolveResumeSentence,
   sanitizeImageUrl,
   stripHtmlToPlainText,
   upsertRecentBookId,
@@ -117,3 +119,39 @@ test('filterLibraryBooks matches individual authors, publisher, and year', () =>
   assert.equal(filterLibraryBooks(books, 'all', '2013').length, 1);
   assert.equal(filterLibraryBooks(books, 'all', '1999').length, 0);
 });
+
+test('resolveResumeSentence restores exact spoken sentence and derives its true page even after index shifts', () => {
+  const sentences = [
+    { globalIndex: 0, pageNumber: 1, text: 'Chapter One.' },
+    { globalIndex: 1, pageNumber: 1, text: 'He went out with his wife to see the sights.' },
+    {
+      globalIndex: 2,
+      pageNumber: 2,
+      text: 'One afternoon, the two of them went early and came back home towards evening.',
+    },
+    { globalIndex: 3, pageNumber: 2, text: 'They found a hunchback.' },
+  ];
+
+  // Exact match
+  assert.deepEqual(
+    resolveResumeSentence(sentences, 2, normalizeSentenceAnchor(sentences[2].text)),
+    { sentenceIndex: 2, pageNumber: 2 }
+  );
+
+  // Index shifted after paragraph merging/splitting, anchor substring matches
+  assert.deepEqual(
+    resolveResumeSentence(sentences, 0, 'afternoon, the two of them went early and came back home towards evening.'),
+    { sentenceIndex: 2, pageNumber: 2 }
+  );
+
+  // No text anchor falls back to clamped index and its actual pageNumber
+  assert.deepEqual(resolveResumeSentence(sentences, 3), {
+    sentenceIndex: 3,
+    pageNumber: 2,
+  });
+  assert.deepEqual(resolveResumeSentence(sentences, 999), {
+    sentenceIndex: 3,
+    pageNumber: 2,
+  });
+});
+
