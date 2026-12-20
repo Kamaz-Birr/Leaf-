@@ -13,6 +13,7 @@ import {
   stripDocumentExtension,
   type StructuredBlock,
 } from './ebookHtml';
+import { extractEpubCoverDataUrl } from './coverExtractor';
 import { loadPdfFromBytes } from './pdfEngine';
 import { buildPageSentences, countWords } from './textSegmentation';
 
@@ -54,7 +55,8 @@ async function loadEpubDocument(
   meta: { id: string; title: string; fileName: string; fileSizeBytes: number }
 ): Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }> {
   const { initEpubFile } = await import('@lingo-reader/epub-parser');
-  const epub = await initEpubFile(file);
+  // Absolute virtual dir avoids path-browserify calling process.cwd() on relative "./images".
+  const epub = await initEpubFile(file, '/images');
   try {
     const metadata = epub.getMetadata();
     const author = Array.isArray(metadata?.creator)
@@ -63,9 +65,7 @@ async function loadEpubDocument(
           .filter(Boolean)
           .join(', ')
       : undefined;
-    const coverDataUrl = await tryExtractEmbeddedCover(() =>
-      (epub as unknown as { getCoverImage?: () => string | undefined }).getCoverImage?.()
-    );
+    const coverDataUrl = await extractEpubCoverDataUrl(file);
     const spine = epub.getSpine();
     const chapters: Array<{ title?: string; blocks: StructuredBlock[] }> = [];
 
@@ -160,12 +160,12 @@ async function loadKindleDocument(
     () => Promise<{ document: LoadedPdfDocument; author?: string; coverDataUrl?: string }>
   > = tryKf8First
     ? [
-        async () => extractMobiChapters(await initKf8File(file), meta, format),
-        async () => extractMobiChapters(await initMobiFile(file), meta, format),
+        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format),
+        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format),
       ]
     : [
-        async () => extractMobiChapters(await initMobiFile(file), meta, format),
-        async () => extractMobiChapters(await initKf8File(file), meta, format),
+        async () => extractMobiChapters(await initMobiFile(file, '/images'), meta, format),
+        async () => extractMobiChapters(await initKf8File(file, '/images'), meta, format),
       ];
 
   let lastErr: unknown;

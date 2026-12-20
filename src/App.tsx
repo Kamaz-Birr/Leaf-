@@ -25,6 +25,10 @@ import type {
   SearchMatch,
   SentenceSegment,
 } from './types/pdf';
+import {
+  extractEmbeddedCoverDataUrl,
+  shouldAutoExtractCover,
+} from './utils/coverExtractor';
 import { loadAnyDocumentFile } from './utils/documentLoader';
 import {
   formatDisplayLabel,
@@ -140,6 +144,8 @@ export default function App() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [coversHydrated, setCoversHydrated] = useState<boolean>(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -148,6 +154,11 @@ export default function App() {
   activeBookIdRef.current = activeBookId;
   const booksRef = useRef<LibraryBook[]>(books);
   booksRef.current = books;
+  const watchedFoldersRef = useRef<string[]>(watchedFolders);
+  watchedFoldersRef.current = watchedFolders;
+  const attemptedCoverIdsRef = useRef<Set<string>>(new Set());
+  const isExtractingCoversRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
 
   // Apply Dark Mode class & highlight / text-size CSS variables
   useEffect(() => {
@@ -187,26 +198,109 @@ export default function App() {
     saveRecentBookIds(recentIds);
   }, [recentIds]);
 
-  // Hydrate saved custom cover images from IndexedDB on launch
+  // Hydrate saved cover images from IndexedDB on launch
   useEffect(() => {
+    isMountedRef.current = true;
     let cancelled = false;
-    void loadAllStoredCovers().then((entries) => {
-      if (cancelled || entries.length === 0) return;
-      const byId = new Map(entries.map((e) => [e.key, e.value]));
-      setBooks((prev) =>
-        prev.map((book) => {
-          const stored = byId.get(book.id);
-          if (stored && book.coverUrl !== stored) {
-            return { ...book, coverUrl: stored, hasStoredCover: true };
-          }
-          return book;
-        })
-      );
-    });
+    void loadAllStoredCovers()
+      .then((entries) => {
+        if (cancelled) return;
+        const byId = new Map(entries.map((e) => [e.key, e.value]));
+        setBooks((prev) =>
+          prev.map((book) => {
+            const stored = byId.get(book.id);
+            if (stored) {
+              return book.coverUrl === stored && book.hasStoredCover
+                ? book
+                : { ...book, coverUrl: stored, hasStoredCover: true };
+            }
+            // Clear stale flag if IndexedDB cover is gone so auto-extraction can recover it.
+            if (book.hasStoredCover && !book.coverUrl) {
+              return { ...book, hasStoredCover: false };
+            }
+            return book;
+          })
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setCoversHydrated(true);
+      });
     return () => {
       cancelled = true;
+      isMountedRef.current = false;
     };
   }, []);
+
+  // Background extraction of embedded default covers for folder/upload books missing one
+  useEffect(() => {
+    if (!coversHydrated || isExtractingCoversRef.current) return;
+
+    const hasCandidate = books.some(
+      (b) =>
+        (b.source === 'folder' || b.source === 'upload') &&
+        !b.coverUrl &&
+        !b.hasStoredCover &&
+        shouldAutoExtractCover(b.format, b.fileSizeBytes) &&
+        !attemptedCoverIdsRef.current.has(b.id)
+    );
+    if (!hasCandidate) return;
+
+    isExtractingCoversRef.current = true;
+    void (async () => {
+      try {
+        while (isMountedRef.current) {
+          const next = booksRef.current.find(
+            (b) =>
+              (b.source === 'folder' || b.source === 'upload') &&
+              !b.coverUrl &&
+              !b.hasStoredCover &&
+              shouldAutoExtractCover(b.format, b.fileSizeBytes) &&
+              !attemptedCoverIdsRef.current.has(b.id)
+          );
+          if (!next) break;
+          attemptedCoverIdsRef.current.add(next.id);
+
+          try {
+            let file: File | null = null;
+            if (next.filePath && isTauriApp()) {
+              const bytes = await readNativeLibraryFile(
+                next.filePath,
+                watchedFoldersRef.current
+              );
+              file = new File([bytes.slice()], next.fileName);
+            } else {
+              const blob = await getStoredFile(next.id);
+              if (blob) {
+                file = new File([blob], next.fileName, { type: blob.type });
+              }
+            }
+            if (!file || !isMountedRef.current) continue;
+
+            const coverDataUrl = await extractEmbeddedCoverDataUrl(
+              file,
+              next.format
+            );
+            if (!coverDataUrl || !isMountedRef.current) continue;
+
+            await saveStoredCover(next.id, coverDataUrl);
+            if (!isMountedRef.current) break;
+
+            setBooks((prev) =>
+              prev.map((b) =>
+                b.id === next.id && !b.coverUrl && !b.hasStoredCover
+                  ? { ...b, coverUrl: coverDataUrl, hasStoredCover: true }
+                  : b
+              )
+            );
+          } catch {
+            // Skip unreadable or coverless books silently
+          }
+        }
+      } finally {
+        isExtractingCoversRef.current = false;
+      }
+    })();
+  }, [books, coversHydrated, watchedFolders]);
 
   const allSentences = useMemo<SentenceSegment[]>(() => {
     if (!pdfDoc) return [];

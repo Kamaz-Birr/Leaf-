@@ -22,6 +22,7 @@
     "djvujs-dist": "^0.5.4",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^6.5.438",
     "pngjs": "^7.0.0",
